@@ -134,23 +134,29 @@ one command per facility you use:
 
 ```sh
 hermes plugins install william-dawson/hpc-rookery/plugins/hpc --enable
-hermes plugins install william-dawson/hpc-rookery/plugins/hpc-<slug> --enable
+hermes plugins install william-dawson/hpc-rookery/plugins/hpc-<slug> --enable --force
 ```
 
 For example, for RIKYU and TSUBAME4.0:
 
 ```sh
 hermes plugins install william-dawson/hpc-rookery/plugins/hpc --enable
-hermes plugins install william-dawson/hpc-rookery/plugins/hpc-rikyu --enable
-hermes plugins install william-dawson/hpc-rookery/plugins/hpc-tsubame --enable
+hermes plugins install william-dawson/hpc-rookery/plugins/hpc-rikyu --enable --force
+hermes plugins install william-dawson/hpc-rookery/plugins/hpc-tsubame --enable --force
 ```
+
+The facility packs need `--force`. Hermes scans every plugin before it
+installs, and treats a third-party source with findings as blocked
+("`Decision: BLOCKED` ... `Use --force to override`"). The findings in these
+packs are the SSH-setup instructions: the configuring skill has the agent add
+an alias to `~/.ssh/config` and create `~/.ssh/controlmasters` (after showing
+you the change and getting your confirmation), and the remote-command skill
+names `~/.ssh/id_ed25519`. Read the findings Hermes prints, and re-run with
+`--force` once you are satisfied. The base `hpc` plugin installs without it.
 
 The `hpc` plugin alone gives you the MCP tools and the facility-discovery
 skill but none of the per-facility skills, so don't stop after the first
-command. Hermes may show a security-scan caution on the facility packs
-because the configuring skill has the agent add an alias to `~/.ssh/config`
-and create `~/.ssh/controlmasters` (with your approval) when you set up SSH
-access. Start a new session afterwards. To add a facility later, run just
+command. Start a new session afterwards. To add a facility later, run just
 its line; to see what is installed, run `hermes plugins list`.
 
 ### Manual installation for any MCP-capable harness
