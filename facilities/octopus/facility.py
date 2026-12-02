@@ -7,7 +7,9 @@ envelope.
 Partition node caps, GPU and core counts and the per-GPU defaults were
 re-read from the live Slurm configuration on 2026-12-02, read-only
 (``scontrol``, ``sinfo`` and ``sbatch --test-only``; nothing was submitted).
-No job has yet been run end to end through the hub.
+On the same day one tiny H200 job and one tiny MI300X job ran end to end
+through the hub; a two-node H200 job was accepted but never started, so
+multi-node submission is not yet live-validated.
 """
 import os
 from pathlib import Path
