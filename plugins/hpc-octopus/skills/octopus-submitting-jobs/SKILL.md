@@ -34,6 +34,14 @@ receive `--nv` or `--rocm` automatically from the partition.
   `cpu_cores_per_process` and `memory` unset, every GPU brings 24 cores and
   289701 MB of memory on all four partitions. Setting either one renders
   `--cpus-per-task` or `--mem`, and that value wins.
+- **Many tasks across nodes**: prefer `processes_per_node` (renders
+  `--ntasks-per-node`) or `cpu_cores_per_process` over a total
+  `process_count` on a multi-node job with few GPUs. Slurm refuses some
+  total-task shapes there with "Requested node configuration is not
+  available" (`node_count: 2, gpus: 2, process_count: 384` is refused;
+  the same with `processes_per_node: 192`, or with `gpus: 16`, is
+  accepted). `render_job_script` does not predict this refusal; it comes
+  from `sbatch` at submission.
 - Two QOS exist, `normal` and `highusage`; which applies follows the
   project's award. Do not retry a QOS rejection with other values.
 
