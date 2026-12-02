@@ -459,9 +459,9 @@ def check_facility(slug: str) -> None:
         row("G4 9 GPUs @1 node refused",
             lambda: refuses({"gpus": 9}, "gpus"))
         row("G4 process_count 384 @2 nodes accepted",
-            lambda: accepts({"node_count": 2, "gpus": 2, "process_count": 384}))
+            lambda: accepts({"node_count": 2, "gpus": 16, "process_count": 384}))
         row("G4 process_count 385 @2 nodes refused",
-            lambda: refuses({"node_count": 2, "gpus": 2, "process_count": 385}, "core"))
+            lambda: refuses({"node_count": 2, "gpus": 16, "process_count": 385}, "core"))
         row("G4 processes_per_node 192 @2 nodes accepted",
             lambda: accepts({"node_count": 2, "gpus": 2, "processes_per_node": 192}))
         row("G4 processes_per_node 193 @2 nodes refused",
