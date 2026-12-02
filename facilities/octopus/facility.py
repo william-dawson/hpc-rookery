@@ -1,14 +1,13 @@
 """RIKEN Octopus registration for the unified hub.
 
-The separate Octopus-Agent was migrated to hpc-agent-core and checked
-offline, but neither that migration nor this hub port had live Octopus SSH
-access.  Its Slurm dialect is straightforward; the important local behavior
-is the partition-selected GPU vendor and the machine's small, fixed resource
+Its Slurm dialect is straightforward; the important local behavior is the
+partition-selected GPU vendor and the machine's small, fixed resource
 envelope.
 
 Partition node caps, GPU and core counts and the per-GPU defaults were
 re-read from the live Slurm configuration on 2026-12-02, read-only
 (``scontrol``, ``sinfo`` and ``sbatch --test-only``; nothing was submitted).
+No job has yet been run end to end through the hub.
 """
 import os
 from pathlib import Path
