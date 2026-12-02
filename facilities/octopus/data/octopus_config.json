@@ -5,12 +5,14 @@
   "verification": {
     "source": "Migrated from Octopus-Agent's offline-checked hpc-agent-core port",
     "hub_port_live_revalidated": false,
-    "note": "No live Octopus SSH access was available. Refresh scheduler, module, and storage facts when access returns."
+    "note": "2026-12-02: partition limits, QOS, GPU defaults, module versions and accepted request shapes were checked live and read-only (scontrol, sacctmgr, sbatch --test-only; no job submitted). The hub's own submit, status and output path has not been re-run end to end, so hub_port_live_revalidated stays false. Storage facts are still the recorded values."
   },
   "scheduler": {
     "type": "Slurm",
     "accounting": true,
     "gpu_request": "--gres=gpu:<count>",
+    "qos": ["normal", "highusage"],
+    "qos_note": "Which QOS applies follows the project's award; do not pick one experimentally. normal has no limits; highusage caps a user at 100 CPUs and 4 GPUs in use, and is granted only to projects with an elevated allocation.",
     "account_required_in_spec": false,
     "account_note": "Slurm supplies each user's DefaultAccount; configure an override only after querying the user's own associations."
   },
@@ -30,6 +32,14 @@
     "NVIDIA": ["cuda", "nvhpc", "openmpi"],
     "AMD": ["rocm"],
     "vendor_neutral": ["singularity", "go"],
-    "note": "Versions change; query module -t avail live. Octopus uses environment-modules rather than Lmod."
+    "versions_2026_11": {
+      "cuda": "12.8 to 13.3",
+      "nvhpc": ["26.3", "26.5"],
+      "openmpi": "4.1.7rc1",
+      "rocm": "7.2.4",
+      "singularity": "4.3.1",
+      "go": "1.24.2"
+    },
+    "note": "Versions as of 2026-11; they change, so query module -t avail live. Octopus uses environment-modules rather than Lmod."
   }
 }
