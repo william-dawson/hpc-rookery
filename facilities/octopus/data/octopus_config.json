@@ -17,10 +17,10 @@
     "account_note": "Slurm supplies each user's DefaultAccount; configure an override only after querying the user's own associations."
   },
   "partitions": [
-    {"name": "h200", "default": true, "gpu_type": "H200", "gpu_vendor": "NVIDIA", "nodes": 3, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "08:00:00", "container_flag": "--nv"},
-    {"name": "h200-long", "default": false, "gpu_type": "H200", "gpu_vendor": "NVIDIA", "nodes": 3, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "UNLIMITED", "container_flag": "--nv"},
-    {"name": "mi300x", "default": false, "gpu_type": "MI300X", "gpu_vendor": "AMD", "nodes": 1, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "08:00:00", "container_flag": "--rocm"},
-    {"name": "mi300x-long", "default": false, "gpu_type": "MI300X", "gpu_vendor": "AMD", "nodes": 1, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "UNLIMITED", "container_flag": "--rocm"}
+    {"name": "h200", "default": true, "gpu_type": "H200", "gpu_vendor": "NVIDIA", "nodes": 3, "max_nodes_per_job_recorded": 3, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "08:00:00", "gres": "gpu:h200:8", "def_cpu_per_gpu": 24, "def_mem_per_gpu_mb": 289701, "container_flag": "--nv"},
+    {"name": "h200-long", "default": false, "gpu_type": "H200", "gpu_vendor": "NVIDIA", "nodes": 3, "max_nodes_per_job_recorded": 3, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "UNLIMITED", "gres": "gpu:h200:8", "def_cpu_per_gpu": 24, "def_mem_per_gpu_mb": 289701, "container_flag": "--nv"},
+    {"name": "mi300x", "default": false, "gpu_type": "MI300X", "gpu_vendor": "AMD", "nodes": 1, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "08:00:00", "gres": "gpu:mi300x:8", "def_cpu_per_gpu": 24, "def_mem_per_gpu_mb": 289701, "container_flag": "--rocm"},
+    {"name": "mi300x-long", "default": false, "gpu_type": "MI300X", "gpu_vendor": "AMD", "nodes": 1, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "UNLIMITED", "gres": "gpu:mi300x:8", "def_cpu_per_gpu": 24, "def_mem_per_gpu_mb": 289701, "container_flag": "--rocm"}
   ],
   "storage": {
     "home": "/lustre/home/<user>",

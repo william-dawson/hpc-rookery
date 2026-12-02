@@ -5,6 +5,10 @@ offline, but neither that migration nor this hub port had live Octopus SSH
 access.  Its Slurm dialect is straightforward; the important local behavior
 is the partition-selected GPU vendor and the machine's small, fixed resource
 envelope.
+
+Partition node caps, GPU and core counts and the per-GPU defaults were
+re-read from the live Slurm configuration on 2026-12-02, read-only
+(``scontrol``, ``sinfo`` and ``sbatch --test-only``; nothing was submitted).
 """
 import os
 from pathlib import Path
@@ -18,13 +22,19 @@ SLUG = "octopus"
 _PARTITIONS = frozenset({"h200", "h200-long", "mi300x", "mi300x-long"})
 _SHORT_PARTITIONS = frozenset({"h200", "mi300x"})
 _MAX_MEMORY_BYTES = 2_317_610 * 1024**2
+# Slurm MaxNodes per partition (live, 2026-12-02): the three H200 nodes can be
+# combined in one job, the single MI300X node cannot.
+_MAX_NODES = {"h200": 3, "h200-long": 3, "mi300x": 1, "mi300x-long": 1}
+_GPUS_PER_NODE = 8
+_CORES_PER_NODE = 192
 
 FACILITY = config.register_facility(
     slug=SLUG,
     display_name="Octopus (RIKEN R-CCS)",
     description="RIKEN R-CCS dual-vendor GPU cluster: three NVIDIA H200 "
                 "nodes and one AMD MI300X node, Slurm with accounting, "
-                "untyped per-node GRES requests.",
+                "job-total --gpus requests, multi-node H200 jobs "
+                "(up to 3 nodes).",
     default_host="octopus",
     data_dir=Path(__file__).parent / "data",
     embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",
@@ -103,34 +113,46 @@ class OctopusBackend(SlurmBackend):
                 f"gpu_cores_per_process={resources.gpu_cores_per_process} "
                 "asks for some. Drop one: gpus=0 alone is a CPU-only job."
             )
+        nodes = resources.node_count
+        cap = _MAX_NODES[queue]
+        if nodes > cap:
+            raise ValueError(
+                f"Octopus partition {queue!r} allows at most {cap} node(s) "
+                f"per job; got resources.node_count={nodes}."
+            )
+
         # 0 is a valid CPU-only request.
         gpus = resources.gpus or resources.gpu_cores_per_process or 0
-        if gpus > 8:
+        max_gpus = _GPUS_PER_NODE * nodes
+        if gpus > max_gpus:
             raise ValueError(
-                f"Octopus exposes at most 8 GPUs per node; got {gpus}. "
-                "Reduce resources.gpus to a value from 1 through 8."
+                f"Octopus nodes hold {_GPUS_PER_NODE} GPUs each, so "
+                f"node_count={nodes} gives at most {max_gpus}; got "
+                f"resources.gpus={gpus}. Reduce resources.gpus."
+            )
+        if 0 < gpus < nodes:
+            raise ValueError(
+                f"Slurm refuses a job-total GPU count below the node count: "
+                f"resources.gpus={gpus} with node_count={nodes}. Request at "
+                "least one GPU per node, or gpus=0 for a CPU-only job."
             )
 
-        # The current bundled partition inventory records MaxNodes=1 for all
-        # four partitions. This also avoids pretending ResourceSpec.gpus
-        # (documented as a job-total count) is a per-node total on multi-node
-        # --gres jobs. Refresh this rule live before widening it.
-        if resources.node_count != 1:
-            raise ValueError(
-                "The recorded Octopus partition limits allow one node per "
-                "job. Set resources.node_count=1; recheck the live Slurm "
-                "configuration before enabling multi-node requests."
-            )
-
-        tasks = resources.processes_per_node
         if resources.process_count is not None:
-            tasks = resources.process_count
-        requested_cores = tasks * (resources.cpu_cores_per_process or 1)
-        if requested_cores > 192:
+            requested_cores = resources.process_count * (
+                resources.cpu_cores_per_process or 1)
+            max_cores = _CORES_PER_NODE * nodes
+            scope = f"{nodes} node(s)"
+        else:
+            requested_cores = resources.processes_per_node * (
+                resources.cpu_cores_per_process or 1)
+            max_cores = _CORES_PER_NODE
+            scope = "one node"
+        if requested_cores > max_cores:
             raise ValueError(
-                f"An Octopus node has 192 CPU cores, but this shape requests "
-                f"{requested_cores}. Reduce process_count/processes_per_node "
-                "or cpu_cores_per_process."
+                f"An Octopus node has {_CORES_PER_NODE} CPU cores; {scope} "
+                f"allow {max_cores}, but this shape requests "
+                f"{requested_cores}. Reduce process_count/"
+                "processes_per_node or cpu_cores_per_process."
             )
         if resources.memory and resources.memory > _MAX_MEMORY_BYTES:
             raise ValueError(
