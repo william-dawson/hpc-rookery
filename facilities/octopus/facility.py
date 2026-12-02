@@ -131,29 +131,35 @@ class OctopusBackend(SlurmBackend):
                 f"resources.gpus={gpus}. Reduce resources.gpus."
             )
         if 0 < gpus < nodes:
+            hint = (" (1 is what apply_defaults requests when gpus is "
+                    "omitted)" if gpus == 1 else "")
             raise ValueError(
                 f"Slurm refuses a job-total GPU count below the node count: "
-                f"resources.gpus={gpus} with node_count={nodes}. Request at "
-                "least one GPU per node, or gpus=0 for a CPU-only job."
+                f"resources.gpus={gpus}{hint} with node_count={nodes}. Set "
+                "resources.gpus to at least node_count, or gpus=0 for a "
+                "CPU-only job."
             )
 
+        cores_per_task = resources.cpu_cores_per_process or 1
+        limits = []     # (requested cores, allowed cores, what is bounded)
         if resources.process_count is not None:
-            requested_cores = resources.process_count * (
-                resources.cpu_cores_per_process or 1)
-            max_cores = _CORES_PER_NODE * nodes
-            scope = f"{nodes} node(s)"
+            limits.append((resources.process_count * cores_per_task,
+                           _CORES_PER_NODE * nodes,
+                           f"{nodes} node(s)"))
+            if "processes_per_node" in resources.model_fields_set:
+                limits.append((resources.processes_per_node * cores_per_task,
+                               _CORES_PER_NODE, "each node"))
         else:
-            requested_cores = resources.processes_per_node * (
-                resources.cpu_cores_per_process or 1)
-            max_cores = _CORES_PER_NODE
-            scope = "one node"
-        if requested_cores > max_cores:
-            raise ValueError(
-                f"An Octopus node has {_CORES_PER_NODE} CPU cores; {scope} "
-                f"allow {max_cores}, but this shape requests "
-                f"{requested_cores}. Reduce process_count/"
-                "processes_per_node or cpu_cores_per_process."
-            )
+            limits.append((resources.processes_per_node * cores_per_task,
+                           _CORES_PER_NODE, "each node"))
+        for requested_cores, max_cores, bounded in limits:
+            if requested_cores > max_cores:
+                raise ValueError(
+                    f"An Octopus node has {_CORES_PER_NODE} CPU cores, so "
+                    f"{bounded} can use at most {max_cores}, but this shape "
+                    f"requests {requested_cores}. Reduce process_count/"
+                    "processes_per_node or cpu_cores_per_process."
+                )
         if resources.memory and resources.memory > _MAX_MEMORY_BYTES:
             raise ValueError(
                 "The recorded usable memory limit is 2,317,610 MiB per "

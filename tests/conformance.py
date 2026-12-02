@@ -432,16 +432,17 @@ def check_facility(slug: str) -> None:
                 assert f"#SBATCH --nodes={nodes}" in script, lines(script)
             assert gpu_lines(script) == [f"#SBATCH --gpus={nodes}"], gpu_lines(script)
 
-        def g3_refuse(queue, nodes):
+        def g3_refuse(queue, nodes, cap):
             msg = refusal({"node_count": nodes, "gpus": nodes}, queue)
             assert "node" in msg.lower() and queue in msg, msg
+            assert f"{cap} node" in msg, f"cap {cap} not named: {msg}"
 
         for queue, cap in [("h200", 3), ("h200-long", 3),
                            ("mi300x", 1), ("mi300x-long", 1)]:
             row(f"G3 {queue} {cap} node(s) accepted",
                 lambda q=queue, c=cap: g3_accept(q, c))
             row(f"G3 {queue} {cap + 1} nodes refused naming the node cap",
-                lambda q=queue, c=cap: g3_refuse(q, c + 1))
+                lambda q=queue, c=cap: g3_refuse(q, c + 1, c))
 
         # --- G4: bounds scale with nodes ---------------------------------
         def accepts(resources, queue="h200"):
@@ -465,6 +466,14 @@ def check_facility(slug: str) -> None:
             lambda: accepts({"node_count": 2, "gpus": 2, "processes_per_node": 192}))
         row("G4 processes_per_node 193 @2 nodes refused",
             lambda: refuses({"node_count": 2, "gpus": 2, "processes_per_node": 193}, "core"))
+        row("G4 process_count 2 with processes_per_node 192 @2 nodes accepted",
+            lambda: accepts({"node_count": 2, "gpus": 2, "process_count": 2,
+                             "processes_per_node": 192}))
+        row("G4 process_count 2 with processes_per_node 500 @2 nodes refused",
+            lambda: refuses({"node_count": 2, "gpus": 2, "process_count": 2,
+                             "processes_per_node": 500}, "core"))
+        row("G4 {node_count:2} with gpus omitted refused, says the 1 was defaulted",
+            lambda: refuses({"node_count": 2}, "omitted"))
         row("G4 {node_count:2, gpus:1} refused (fewer GPUs than nodes)",
             lambda: refuses({"node_count": 2, "gpus": 1}, "node_count"))
         row("G4 {node_count:3, gpus:2} refused (fewer GPUs than nodes)",
@@ -480,7 +489,11 @@ def check_facility(slug: str) -> None:
         row("G4 {node_count:2, gpus:0} accepted, no GPU line", g4_cpu_only_multinode)
 
         # --- G5: advertised = enforced -----------------------------------
-        def g5(part):
+        def seconds(clock):
+            hours, minutes, secs = (int(x) for x in clock.split(":"))
+            return hours * 3600 + minutes * 60 + secs
+
+        def g5_nodes(part):
             cap = part["max_nodes_per_job_recorded"]
             assert isinstance(cap, int) and cap >= 1, part
             local({"node_count": cap, "gpus": cap}, part["name"])
@@ -492,12 +505,51 @@ def check_facility(slug: str) -> None:
                 f"{part['name']}: get_facility advertises "
                 f"max_nodes_per_job_recorded={cap} but {cap + 1} nodes pass")
 
+        def g5_gpus(part):
+            nodes = part["max_nodes_per_job_recorded"]
+            total = part["gpus_per_node"] * nodes
+            local({"node_count": nodes, "gpus": total}, part["name"])
+            try:
+                local({"node_count": nodes, "gpus": total + 1}, part["name"])
+            except ValueError:
+                return
+            raise AssertionError(
+                f"{part['name']}: {total} GPUs on {nodes} node(s) advertised "
+                f"(gpus_per_node={part['gpus_per_node']}) but {total + 1} pass")
+
+        def g5_cores(part):
+            cores = part["cpus_per_node"]
+            local({"processes_per_node": cores}, part["name"])
+            try:
+                local({"processes_per_node": cores + 1}, part["name"])
+            except ValueError:
+                return
+            raise AssertionError(
+                f"{part['name']}: cpus_per_node={cores} advertised but "
+                f"{cores + 1} processes per node pass")
+
+        def g5_time(part):
+            limit = part["max_time"]
+            if limit == "UNLIMITED":
+                return
+            limit = seconds(limit)
+            local({}, part["name"], duration=limit)
+            try:
+                local({}, part["name"], duration=limit + 1)
+            except ValueError:
+                return
+            raise AssertionError(
+                f"{part['name']}: max_time={part['max_time']} advertised but "
+                f"{limit + 1} s passes")
+
         with no_user_config(slug):
             advertised = get_facility(slug)["partitions"]
         assert advertised, "get_facility served no partitions"
         for part in advertised:
-            row(f"G5 {part['name']} advertised cap is the enforced cap",
-                lambda p=part: g5(p))
+            for what, fn in [("node cap", g5_nodes), ("GPUs per node", g5_gpus),
+                             ("cores per node", g5_cores), ("max_time", g5_time)]:
+                row(f"G5 {part['name']} advertised {what} is the enforced one",
+                    lambda p=part, f=fn: f(p))
 
         # --- rows kept from the previous check ---------------------------
         def invalid_rows():
