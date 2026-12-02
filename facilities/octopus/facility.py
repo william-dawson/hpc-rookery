@@ -131,8 +131,8 @@ class OctopusBackend(SlurmBackend):
                 f"resources.gpus={gpus}. Reduce resources.gpus."
             )
         if 0 < gpus < nodes:
-            hint = (" (1 is what apply_defaults requests when gpus is "
-                    "omitted)" if gpus == 1 else "")
+            hint = (" (an omitted gpus defaults to 1)"
+                    if gpus == 1 else "")
             raise ValueError(
                 f"Slurm refuses a job-total GPU count below the node count: "
                 f"resources.gpus={gpus}{hint} with node_count={nodes}. Set "
