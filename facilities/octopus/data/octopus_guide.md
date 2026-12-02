@@ -55,8 +55,9 @@ the request. A per-node GRES count is not used, because it would multiply the
 total on a multi-node job.
 
 - **GPU count.** Each node holds eight GPUs, so a job can have up to 8 on
-  `mi300x*` and up to 24 on `h200*` (three nodes). `mi300x --gpus=9` is
-  refused by Slurm as an unavailable node configuration. A partial JobSpec
+  `mi300x*` and up to 24 on `h200*` (three nodes). The hub refuses more
+  than 8 GPUs per node before submission; Slurm itself refuses
+  `mi300x --gpus=9` as an unavailable node configuration. A partial JobSpec
   defaults to partition `h200` and one GPU.
 - **CPU-only jobs.** An explicit `gpus: 0` is a valid CPU-only job on a GPU
   node, including across several nodes. Omitting `gpus` is different: it
