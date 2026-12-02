@@ -68,15 +68,22 @@ def _duration_seconds(value: int | str) -> int:
 
 class OctopusBackend(SlurmBackend):
     def apply_defaults(self, spec: JobSpec) -> None:
-        """Default a partial request to one H200 GPU.
+        """Default a request that names no GPU count to one H200 GPU.
 
+        Only an omitted GPU request is defaulted: an explicit ``gpus: 0`` is
+        a CPU-only job and is kept (Slurm accepts it on every partition).
         An explicit account remains optional: Octopus configures a Slurm
         DefaultAccount for every user.
         """
         if not spec.attributes.queue_name:
             spec.attributes.queue_name = "h200"
-        if not spec.resources.gpus and not spec.resources.gpu_cores_per_process:
-            spec.resources.gpus = 1
+        resources = spec.resources
+        # A JSON client may send gpu_cores_per_process as an explicit null;
+        # that is still "no GPU count named".
+        named = ("gpus" in resources.model_fields_set
+                 or resources.gpu_cores_per_process is not None)
+        if not named:
+            resources.gpus = 1
         if spec.attributes.account is None:
             spec.attributes.account = _default_account()
 
@@ -89,12 +96,15 @@ class OctopusBackend(SlurmBackend):
                 f"Set spec.attributes.queue_name to one of them; got {queue!r}."
             )
 
-        gpus = resources.gpus or resources.gpu_cores_per_process
-        if not gpus:
+        if ("gpus" in resources.model_fields_set and resources.gpus == 0
+                and resources.gpu_cores_per_process):
             raise ValueError(
-                "Every Octopus partition is GPU-backed. Set resources.gpus "
-                "between 1 and 8, or leave it unset so apply_defaults uses 1."
+                "resources.gpus=0 asks for no GPU, but "
+                f"gpu_cores_per_process={resources.gpu_cores_per_process} "
+                "asks for some. Drop one: gpus=0 alone is a CPU-only job."
             )
+        # 0 is a valid CPU-only request.
+        gpus = resources.gpus or resources.gpu_cores_per_process or 0
         if gpus > 8:
             raise ValueError(
                 f"Octopus exposes at most 8 GPUs per node; got {gpus}. "
@@ -139,7 +149,7 @@ class OctopusBackend(SlurmBackend):
 BACKEND = OctopusBackend(
     facility=SLUG,
     has_accounting=True,
-    gpu_request_style="gres",
+    gpu_request_style="gpus_total",
     gpu_vendor_map={"h200": "--nv", "mi300x": "--rocm"},
 )
 register_backend(SLUG, BACKEND)

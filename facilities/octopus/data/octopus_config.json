@@ -10,7 +10,7 @@
   "scheduler": {
     "type": "Slurm",
     "accounting": true,
-    "gpu_request": "--gres=gpu:<count>",
+    "gpu_request": "--gpus=<job total>",
     "qos": ["normal", "highusage"],
     "qos_note": "Which QOS applies follows the project's award; do not pick one experimentally. normal has no limits; highusage caps a user at 100 CPUs and 4 GPUs in use, and is granted only to projects with an elevated allocation.",
     "account_required_in_spec": false,
