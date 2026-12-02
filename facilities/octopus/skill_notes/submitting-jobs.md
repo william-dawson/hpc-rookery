@@ -16,7 +16,10 @@ receive `--nv` or `--rocm` automatically from the partition.
   Exact per-node placement is not available yet.
 - **CPU-only**: send `"gpus": 0` explicitly for a job that needs no GPU; it
   is valid on any partition, also across several nodes. Leaving `gpus` out
-  gives one GPU, not zero.
+  gives one GPU, not zero. The published schema shows `gpus` defaulting to 0,
+  which is not Octopus's default: send `gpus` only when you mean a value, and
+  never send a spec filled in with every schema default, which would turn
+  the job CPU-only.
 - **CPU and memory scale with GPUs**: when the spec leaves
   `cpu_cores_per_process` and `memory` unset, every GPU brings 24 cores and
   289701 MB of memory on all four partitions. Setting either one renders
