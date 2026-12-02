@@ -17,8 +17,10 @@ receive `--nv` or `--rocm` automatically from the partition.
 - **CPU-only**: send `"gpus": 0` explicitly for a job that needs no GPU; it
   is valid on any partition, also across several nodes. Leaving `gpus` out
   gives one GPU, not zero.
-- **CPU and memory scale with GPUs**: every GPU brings 24 cores and 289701 MB
-  of memory on all four partitions; ask for more GPUs to get more of both.
+- **CPU and memory scale with GPUs**: when the spec leaves
+  `cpu_cores_per_process` and `memory` unset, every GPU brings 24 cores and
+  289701 MB of memory on all four partitions. Setting either one renders
+  `--cpus-per-task` or `--mem`, and that value wins.
 - Two QOS exist, `normal` and `highusage`; which applies follows the
   project's award. Do not retry a QOS rejection with other values.
 
