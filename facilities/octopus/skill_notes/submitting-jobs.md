@@ -3,17 +3,30 @@ Octopus is GPU-only and dual-vendor. Choose the software target first:
 - NVIDIA CUDA/NVHPC -> `h200` (up to 8h) or `h200-long`.
 - AMD ROCm -> `mi300x` (up to 8h) or `mi300x-long`.
 
-Every current partition is recorded as allowing single-node jobs with 1-8
-GPUs, 192 CPU cores, and 2,317,610 MiB usable memory. With that enforced
-one-node shape, `resources.gpus` renders as `--gres=gpu:N`. A partial spec
-defaults to one H200 GPU. Containers receive `--nv` or `--rocm`
-automatically from the partition.
+`resources.gpus` is a **job total** and renders as `--gpus=N`; the partition
+supplies the GPU type. An omitted `gpus` gives one GPU on `h200`. Containers
+receive `--nv` or `--rocm` automatically from the partition.
+
+- **Nodes and GPUs**: each node holds 8 GPUs. `h200` and `h200-long` take up
+  to 3 nodes per job (`node_count` up to 3, up to 24 GPUs); `mi300x` and
+  `mi300x-long` take exactly one node (up to 8 GPUs).
+- **The split is Slurm's**: on a multi-node job Slurm decides how many GPUs
+  land on each node, and it can be uneven (`node_count: 2, gpus: 3` is
+  accepted). Never assume an even share. `0 < gpus < node_count` is refused.
+  Exact per-node placement is not available yet.
+- **CPU-only**: send `"gpus": 0` explicitly for a job that needs no GPU; it
+  is valid on any partition, also across several nodes. Leaving `gpus` out
+  gives one GPU, not zero.
+- **CPU and memory scale with GPUs**: every GPU brings 24 cores and 289701 MB
+  of memory on all four partitions; ask for more GPUs to get more of both.
+- Two QOS exist, `normal` and `highusage`; which applies follows the
+  project's award. Do not retry a QOS rejection with other values.
 
 Normally omit `attributes.account`; Slurm applies the user's
 `DefaultAccount`. If the user needs a different project, call
 `get_projects(facility="{{SLUG}}")` and use one of the returned associations.
 Never copy an account name from an example.
 
-The source port was checked offline but not against live Octopus. Run a tiny
-H200 and MI300X job when access returns before treating the integration as
-live-validated.
+Request shapes and limits were checked live and read-only (`--test-only`) on
+2026-12-02. No tiny job has been run end to end through the hub yet; run one
+H200 and one MI300X job before treating the integration as live-validated.
