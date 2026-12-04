@@ -1,10 +1,15 @@
 """RIKEN Octopus registration for the unified hub.
 
-The separate Octopus-Agent was migrated to hpc-agent-core and checked
-offline, but neither that migration nor this hub port had live Octopus SSH
-access.  Its Slurm dialect is straightforward; the important local behavior
-is the partition-selected GPU vendor and the machine's small, fixed resource
+Its Slurm dialect is straightforward; the important local behavior is the
+partition-selected GPU vendor and the machine's small, fixed resource
 envelope.
+
+Partition node caps, GPU and core counts and the per-GPU defaults were
+re-read from the live Slurm configuration on 2026-12-02, read-only
+(``scontrol``, ``sinfo`` and ``sbatch --test-only``; nothing was submitted).
+On the same day one tiny H200 job and one tiny MI300X job ran end to end
+through the hub, and on 2026-12-03 a two-node H200 job did too, so
+submission is live-validated on both vendors and across nodes.
 """
 import os
 from pathlib import Path
@@ -18,13 +23,19 @@ SLUG = "octopus"
 _PARTITIONS = frozenset({"h200", "h200-long", "mi300x", "mi300x-long"})
 _SHORT_PARTITIONS = frozenset({"h200", "mi300x"})
 _MAX_MEMORY_BYTES = 2_317_610 * 1024**2
+# Slurm MaxNodes per partition (live, 2026-12-02): the three H200 nodes can be
+# combined in one job, the single MI300X node cannot.
+_MAX_NODES = {"h200": 3, "h200-long": 3, "mi300x": 1, "mi300x-long": 1}
+_GPUS_PER_NODE = 8
+_CORES_PER_NODE = 192
 
 FACILITY = config.register_facility(
     slug=SLUG,
     display_name="Octopus (RIKEN R-CCS)",
     description="RIKEN R-CCS dual-vendor GPU cluster: three NVIDIA H200 "
                 "nodes and one AMD MI300X node, Slurm with accounting, "
-                "untyped per-node GRES requests.",
+                "job-total --gpus requests, multi-node H200 jobs "
+                "(up to 3 nodes).",
     default_host="octopus",
     data_dir=Path(__file__).parent / "data",
     embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",
@@ -68,15 +79,22 @@ def _duration_seconds(value: int | str) -> int:
 
 class OctopusBackend(SlurmBackend):
     def apply_defaults(self, spec: JobSpec) -> None:
-        """Default a partial request to one H200 GPU.
+        """Default a request that names no GPU count to one H200 GPU.
 
+        Only an omitted GPU request is defaulted: an explicit ``gpus: 0`` is
+        a CPU-only job and is kept (Slurm accepts it on every partition).
         An explicit account remains optional: Octopus configures a Slurm
         DefaultAccount for every user.
         """
         if not spec.attributes.queue_name:
             spec.attributes.queue_name = "h200"
-        if not spec.resources.gpus and not spec.resources.gpu_cores_per_process:
-            spec.resources.gpus = 1
+        resources = spec.resources
+        # A JSON client may send gpu_cores_per_process as an explicit null;
+        # that is still "no GPU count named".
+        named = ("gpus" in resources.model_fields_set
+                 or resources.gpu_cores_per_process is not None)
+        if not named:
+            resources.gpus = 1
         if spec.attributes.account is None:
             spec.attributes.account = _default_account()
 
@@ -89,39 +107,60 @@ class OctopusBackend(SlurmBackend):
                 f"Set spec.attributes.queue_name to one of them; got {queue!r}."
             )
 
-        gpus = resources.gpus or resources.gpu_cores_per_process
-        if not gpus:
+        if ("gpus" in resources.model_fields_set and resources.gpus == 0
+                and resources.gpu_cores_per_process):
             raise ValueError(
-                "Every Octopus partition is GPU-backed. Set resources.gpus "
-                "between 1 and 8, or leave it unset so apply_defaults uses 1."
+                "resources.gpus=0 asks for no GPU, but "
+                f"gpu_cores_per_process={resources.gpu_cores_per_process} "
+                "asks for some. Drop one: gpus=0 alone is a CPU-only job."
             )
-        if gpus > 8:
+        nodes = resources.node_count
+        cap = _MAX_NODES[queue]
+        if nodes > cap:
             raise ValueError(
-                f"Octopus exposes at most 8 GPUs per node; got {gpus}. "
-                "Reduce resources.gpus to a value from 1 through 8."
-            )
-
-        # The current bundled partition inventory records MaxNodes=1 for all
-        # four partitions. This also avoids pretending ResourceSpec.gpus
-        # (documented as a job-total count) is a per-node total on multi-node
-        # --gres jobs. Refresh this rule live before widening it.
-        if resources.node_count != 1:
-            raise ValueError(
-                "The recorded Octopus partition limits allow one node per "
-                "job. Set resources.node_count=1; recheck the live Slurm "
-                "configuration before enabling multi-node requests."
+                f"Octopus partition {queue!r} allows at most {cap} node(s) "
+                f"per job; got resources.node_count={nodes}."
             )
 
-        tasks = resources.processes_per_node
+        # 0 is a valid CPU-only request.
+        gpus = resources.gpus or resources.gpu_cores_per_process or 0
+        max_gpus = _GPUS_PER_NODE * nodes
+        if gpus > max_gpus:
+            raise ValueError(
+                f"Octopus nodes hold {_GPUS_PER_NODE} GPUs each, so "
+                f"node_count={nodes} gives at most {max_gpus}; got "
+                f"resources.gpus={gpus}. Reduce resources.gpus."
+            )
+        if 0 < gpus < nodes:
+            hint = (" (an omitted gpus defaults to 1)"
+                    if gpus == 1 else "")
+            raise ValueError(
+                f"Slurm refuses a job-total GPU count below the node count: "
+                f"resources.gpus={gpus}{hint} with node_count={nodes}. Set "
+                "resources.gpus to at least node_count, or gpus=0 for a "
+                "CPU-only job."
+            )
+
+        cores_per_task = resources.cpu_cores_per_process or 1
+        limits = []     # (requested cores, allowed cores, what is bounded)
         if resources.process_count is not None:
-            tasks = resources.process_count
-        requested_cores = tasks * (resources.cpu_cores_per_process or 1)
-        if requested_cores > 192:
-            raise ValueError(
-                f"An Octopus node has 192 CPU cores, but this shape requests "
-                f"{requested_cores}. Reduce process_count/processes_per_node "
-                "or cpu_cores_per_process."
-            )
+            limits.append((resources.process_count * cores_per_task,
+                           _CORES_PER_NODE * nodes,
+                           f"{nodes} node(s)"))
+            if "processes_per_node" in resources.model_fields_set:
+                limits.append((resources.processes_per_node * cores_per_task,
+                               _CORES_PER_NODE, "each node"))
+        else:
+            limits.append((resources.processes_per_node * cores_per_task,
+                           _CORES_PER_NODE, "each node"))
+        for requested_cores, max_cores, bounded in limits:
+            if requested_cores > max_cores:
+                raise ValueError(
+                    f"An Octopus node has {_CORES_PER_NODE} CPU cores, so "
+                    f"{bounded} can use at most {max_cores}, but this shape "
+                    f"requests {requested_cores}. Reduce process_count/"
+                    "processes_per_node or cpu_cores_per_process."
+                )
         if resources.memory and resources.memory > _MAX_MEMORY_BYTES:
             raise ValueError(
                 "The recorded usable memory limit is 2,317,610 MiB per "
@@ -139,7 +178,7 @@ class OctopusBackend(SlurmBackend):
 BACKEND = OctopusBackend(
     facility=SLUG,
     has_accounting=True,
-    gpu_request_style="gres",
+    gpu_request_style="gpus_total",
     gpu_vendor_map={"h200": "--nv", "mi300x": "--rocm"},
 )
 register_backend(SLUG, BACKEND)

@@ -4,21 +4,23 @@
   "architecture": "x86_64",
   "verification": {
     "source": "Migrated from Octopus-Agent's offline-checked hpc-agent-core port",
-    "hub_port_live_revalidated": false,
-    "note": "No live Octopus SSH access was available. Refresh scheduler, module, and storage facts when access returns."
+    "hub_port_live_revalidated": true,
+    "note": "2026-12-02: partition limits, QOS, GPU defaults, module versions and accepted request shapes were checked live and read-only (scontrol, sacctmgr, sbatch --test-only; no job submitted). The same day one tiny h200 job and one tiny mi300x job ran end to end through the hub (submit, status, output; one GPU, 24 CPUs and 289701M each in sacct). On 2026-12-03 a two-node h200 job ran end to end through the hub as well (two GPUs, one on each node, 48 CPUs and 579402M in sacct). Storage facts are still the recorded values."
   },
   "scheduler": {
     "type": "Slurm",
     "accounting": true,
-    "gpu_request": "--gres=gpu:<count>",
+    "gpu_request": "--gpus=<job total>",
+    "qos": ["normal", "highusage"],
+    "qos_note": "Which QOS applies follows the project's award; do not pick one experimentally. normal has no limits; highusage caps a user at 100 CPUs and 4 GPUs in use, and is granted only to projects with an elevated allocation.",
     "account_required_in_spec": false,
     "account_note": "Slurm supplies each user's DefaultAccount; configure an override only after querying the user's own associations."
   },
   "partitions": [
-    {"name": "h200", "default": true, "gpu_type": "H200", "gpu_vendor": "NVIDIA", "nodes": 3, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "08:00:00", "container_flag": "--nv"},
-    {"name": "h200-long", "default": false, "gpu_type": "H200", "gpu_vendor": "NVIDIA", "nodes": 3, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "UNLIMITED", "container_flag": "--nv"},
-    {"name": "mi300x", "default": false, "gpu_type": "MI300X", "gpu_vendor": "AMD", "nodes": 1, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "08:00:00", "container_flag": "--rocm"},
-    {"name": "mi300x-long", "default": false, "gpu_type": "MI300X", "gpu_vendor": "AMD", "nodes": 1, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "UNLIMITED", "container_flag": "--rocm"}
+    {"name": "h200", "default": true, "gpu_type": "H200", "gpu_vendor": "NVIDIA", "nodes": 3, "max_nodes_per_job_recorded": 3, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "08:00:00", "gres": "gpu:h200:8", "def_cpu_per_gpu": 24, "def_mem_per_gpu_mb": 289701, "container_flag": "--nv"},
+    {"name": "h200-long", "default": false, "gpu_type": "H200", "gpu_vendor": "NVIDIA", "nodes": 3, "max_nodes_per_job_recorded": 3, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "UNLIMITED", "gres": "gpu:h200:8", "def_cpu_per_gpu": 24, "def_mem_per_gpu_mb": 289701, "container_flag": "--nv"},
+    {"name": "mi300x", "default": false, "gpu_type": "MI300X", "gpu_vendor": "AMD", "nodes": 1, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "08:00:00", "gres": "gpu:mi300x:8", "def_cpu_per_gpu": 24, "def_mem_per_gpu_mb": 289701, "container_flag": "--rocm"},
+    {"name": "mi300x-long", "default": false, "gpu_type": "MI300X", "gpu_vendor": "AMD", "nodes": 1, "max_nodes_per_job_recorded": 1, "gpus_per_node": 8, "cpus_per_node": 192, "memory_mib": 2317610, "max_time": "UNLIMITED", "gres": "gpu:mi300x:8", "def_cpu_per_gpu": 24, "def_mem_per_gpu_mb": 289701, "container_flag": "--rocm"}
   ],
   "storage": {
     "home": "/lustre/home/<user>",
@@ -30,6 +32,14 @@
     "NVIDIA": ["cuda", "nvhpc", "openmpi"],
     "AMD": ["rocm"],
     "vendor_neutral": ["singularity", "go"],
-    "note": "Versions change; query module -t avail live. Octopus uses environment-modules rather than Lmod."
+    "versions_2026_11": {
+      "cuda": "12.8 to 13.3",
+      "nvhpc": ["26.3", "26.5"],
+      "openmpi": "4.1.7rc1",
+      "rocm": "7.2.4",
+      "singularity": "4.3.1",
+      "go": "1.24.2"
+    },
+    "note": "Versions as of 2026-11; they change, so query module -t avail live. Octopus uses environment-modules rather than Lmod."
   }
 }
