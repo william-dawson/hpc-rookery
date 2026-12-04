@@ -4,8 +4,8 @@
   "architecture": "x86_64",
   "verification": {
     "source": "Migrated from Octopus-Agent's offline-checked hpc-agent-core port",
-    "hub_port_live_revalidated": false,
-    "note": "2026-12-02: partition limits, QOS, GPU defaults, module versions and accepted request shapes were checked live and read-only (scontrol, sacctmgr, sbatch --test-only; no job submitted). The same day one tiny h200 job and one tiny mi300x job ran end to end through the hub (submit, status, output; one GPU, 24 CPUs and 289701M each in sacct). A two-node h200 job was accepted but never started, so hub_port_live_revalidated stays false until a multi-node job completes. Storage facts are still the recorded values."
+    "hub_port_live_revalidated": true,
+    "note": "2026-12-02: partition limits, QOS, GPU defaults, module versions and accepted request shapes were checked live and read-only (scontrol, sacctmgr, sbatch --test-only; no job submitted). The same day one tiny h200 job and one tiny mi300x job ran end to end through the hub (submit, status, output; one GPU, 24 CPUs and 289701M each in sacct). On 2026-12-03 a two-node h200 job ran end to end through the hub as well (two GPUs, one on each node, 48 CPUs and 579402M in sacct). Storage facts are still the recorded values."
   },
   "scheduler": {
     "type": "Slurm",

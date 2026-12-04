@@ -42,6 +42,5 @@ Never copy an account name from an example.
 
 Request shapes and limits were checked live and read-only (`--test-only`) on
 2026-12-02. The same day, one tiny
-H200 job and one tiny MI300X job ran end to end through the hub; a two-node
-H200 job was accepted but never started, so multi-node submission is not yet
-live-validated.
+H200 job and one tiny MI300X job ran end to end through the hub, and on
+2026-12-03 a two-node H200 job did too.

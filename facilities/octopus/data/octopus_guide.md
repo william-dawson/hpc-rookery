@@ -4,9 +4,8 @@ Octopus is RIKEN R-CCS's small dual-vendor GPU cluster: three NVIDIA H200
 nodes and one AMD MI300X node under Slurm. Partition limits, QOS, GPU defaults
 and module versions were checked live and read-only on 2026-12-02 (`scontrol`,
 `sacctmgr`, `sbatch --test-only`). The same day, one tiny single-node job on
-each vendor ran through the hub's own submit, status and output path; a
-two-node H200 job was accepted but never started, so multi-node submission is
-not yet validated. The storage values are still recorded rather than
+each vendor ran through the hub's own submit, status and output path, and on
+2026-12-03 a two-node H200 job did too. The storage values are still recorded rather than
 re-measured. Treat anything that moves, such as queue
 state, module versions and allocations, as something to query live.
 
@@ -163,5 +162,6 @@ nodes from `sinfo -R`. Common signals are:
 On 2026-12-02 one tiny H200 job and one tiny MI300X job ran through the hub:
 submission with the account omitted, status, output, and one GPU each in
 `sacct` (24 CPUs and 289701 MB, the per-GPU defaults). Each job saw exactly its
-own GPU. Still unvalidated: a multi-node H200 job (accepted, never started) and
-vendor-specific container rendering.
+own GPU. On 2026-12-03 a two-node H200 job asking for two GPUs ran the same
+way: Slurm placed one GPU on each node, and each node's task saw only its own.
+Still unvalidated: vendor-specific container rendering.

@@ -5,7 +5,7 @@ Lustre storage.
 
 Partition limits, QOS, GPU defaults and module versions were re-read live
 (read-only) on 2026-12-02; storage facts are older recorded values, and the
-hub's submit path has run single-node jobs on both vendors but no multi-node
-job yet. Say so when a dated partition,
+hub's submit path has run single-node jobs on both vendors and a two-node H200
+job. Say so when a dated partition,
 module, storage, or accounting fact matters, and use typed live tools where possible. Any raw module or scheduler
 inspection follows the remote-command permission workflow.
