@@ -1,0 +1,1 @@
+Adastra uses password-based SSH at `adastra.cines.fr`. Confirm the host key interactively, install `sshpass`, and set `computer.passfile` in `~/.hpc-agent/adastra.json` to an absolute path readable only by you. Use the Rookery configuration example for the CINES username. After connectivity works, call `get_projects` and choose the project to charge before submitting.

@@ -1,0 +1,1 @@
+After read-only checks, choose a charge account and render an MI300A smoke job for one node, one GPU, and five minutes on `mi300-shared`. Use `srun --ntasks=1 --gpus-per-task=1 hostname`. Verify the terminal state and read the output. If shared MI300A access is unavailable, inspect the account and queue limits before proposing a full-node run.

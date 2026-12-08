@@ -19,6 +19,7 @@ These integrations have been exercised against their real scheduler.
 
 | slug | facility | scheduler | description |
 |---|---|---|---|
+| `adastra` | Adastra (CINES) | slurm | CINES Slurm system with AMD Genoa CPU, MI250X and MI300A GPU nodes. |
 | `crux` | Crux (ALCF) | pbs | Argonne ALCF Crux: 256-node HPE Cray EX AMD Rome CPU system, PBS Professional with sbank accounting, mandatory project and filesystems directives; reached over a multiplexed SSH connection the user authenticates once with a one-time passcode. |
 | `fugaku` | Fugaku | pjm | 158,976-node A64FX (Arm SVE) system, Fujitsu PJM scheduler, no GPUs; a project group is mandatory on every job. |
 | `hokusai` | HOKUSAI BigWaterfall2 (HBW2) | slurm | CPU-first Slurm cluster (312-node MPC, large-memory, H100 GPU subsystems); a project account is mandatory on every job. |
