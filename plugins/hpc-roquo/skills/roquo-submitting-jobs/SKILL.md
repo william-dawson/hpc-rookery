@@ -256,6 +256,9 @@ be set too; a bare username silently sends nothing.
 - Create a requested `spec.directory` with `fs_mkdir` **before** submission.
   Schedulers enter that directory before the script body and `pre_launch`
   runs, so a `mkdir` in `pre_launch` is too late.
+- Set job environment variables through `spec.environment` (e.g.
+  `{"OMP_NUM_THREADS": "8"}`), not `export ... &&` chains inside `executable`;
+  shell setup such as `module load` goes in `pre_launch`.
 - Don't guess facility-specific details not covered by the notes above —
   use `search_docs(facility="roquo", query=...)` on the `hpc-docs`
   server. It searches a bundled guide, not a live site — never invent a URL
