@@ -221,8 +221,17 @@ assumptions *before* writing a line of port code, not after.
 - **Grid Engine specifics** (if applicable): is there one real queue with
   node selection done via a host pin (`-l hostname=<host>`) because naming
   a host directly as a queue is rejected? What parallel environment(s)
-  (`-pe`) exist? Does `$SGE_HGR_gpu` (or equivalent) need translating to
-  `CUDA_VISIBLE_DEVICES` yourself, or is GPU isolation automatic?
+  (`-pe`) exist?
+- **GPU isolation and GPU-first queues** (every scheduler):
+  - If a job requests no GPUs, does it still see the node's GPUs? (Slurm
+    `ConstrainDevices` in `cgroup.conf`, Grid Engine RSMAP without cgroups,
+    a PBS cgroup hook; or probe with a no-GPU job that runs `nvidia-smi -L`.)
+    On Grid Engine: does `$SGE_HGR_gpu` (or equivalent) need translating to
+    `CUDA_VISIBLE_DEVICES` yourself, or is isolation automatic?
+  - For each queue: CPU-first (most jobs need no GPU) or GPU-first (the
+    partition implies the GPU)? Record GPU-first queues in `facility.py`
+    (`gpu_first_prefixes` or `queue_is_gpu_first`, see §6) and in
+    `skill_notes/submitting-jobs.md`.
 - **Storage**: tiers (home/group/scratch), paths, quotas, which are
   node-local vs shared, auto-purge policies. Two questions that are easy
   to miss: *where must a job run from* — is executing out of the home
@@ -650,7 +659,8 @@ falls back to a generic "see get_facility/search_docs" stub so a facility
 isn't blocked from onboarding before every workflow has real notes), but a
 port with genuinely empty `skill_notes/` for `submitting-jobs` is an
 unfinished port, not a complete one — that file is normally the single most
-valuable thing your PR contributes.
+valuable thing your PR contributes. The `submitting-jobs` notes must state
+which queues are GPU-first and whether GPU isolation is enforced.
 
 #### Placeholder tokens
 
