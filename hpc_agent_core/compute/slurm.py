@@ -29,6 +29,14 @@ documented port rather than guessed:
   GPU flag at all, e.g. RCCS-Cloud's unified CPU+GPU superchip partitions
   ("qc-gh200", "ng-dgx-m") where the GPU is implicit and --gpus/--gres would
   be wrong to emit.
+- gpu_first_prefixes (set[str]): partition-name prefixes whose GPUs stay
+  visible to a job that requests none (GPU-first queues, e.g. a superchip
+  partition where the GPU comes with the node). Queues are CPU-first by
+  default: a job with no GPU request renders `export CUDA_VISIBLE_DEVICES=''`
+  (NVIDIA vendor flag only). {""} matches every queue. Independent of
+  no_gpu_flag_prefixes, which only means "emit no GPU flag" and does NOT
+  imply GPU-first. A GPU directive passed through custom_attributes (keys
+  starting "gres" or "gpu") also keeps GPUs visible.
 - gpu_vendor_map (dict[str, str]): partition-name-prefix -> container GPU
   flag, e.g. {"h200": "--nv", "mi300x": "--rocm"} for a dual-vendor cluster.
   Empty (the default) means single-vendor — every GPU job gets
@@ -167,7 +175,8 @@ class SlurmBackend(SchedulerBackend):
                  nodes_always_explicit: bool | None = None,
                  no_gpu_flag_prefixes: frozenset[str] | None = None,
                  gpu_vendor_map: dict[str, str] | None = None,
-                 default_gpu_vendor_flag: str = "--nv"):
+                 default_gpu_vendor_flag: str = "--nv",
+                 gpu_first_prefixes: set[str] | None = None):
         """
         gpu_request_style / nodes_always_explicit are deliberately two
         independent knobs (RCCS-Cloud uses "gpus_total"'s flag but "gres"'s
@@ -182,6 +191,9 @@ class SlurmBackend(SchedulerBackend):
         no_gpu_flag_prefixes: partition-name prefixes that need NO GPU flag
           at all, e.g. RCCS-Cloud's unified CPU+GPU superchip partitions
           ("qc-gh200", "ng-dgx-m") where --gpus/--gres would be wrong to emit.
+          Does not imply GPU-first; see gpu_first_prefixes.
+        gpu_first_prefixes: partition-name prefixes whose GPUs stay visible
+          with nothing requested ("" matches every queue, an unset one too).
         """
         if gpu_request_style not in _GPU_REQUEST_STYLES:
             raise ValueError(f"gpu_request_style must be one of {_GPU_REQUEST_STYLES}, got {gpu_request_style!r}")
@@ -195,6 +207,7 @@ class SlurmBackend(SchedulerBackend):
         self.no_gpu_flag_prefixes = frozenset(no_gpu_flag_prefixes or ())
         self.gpu_vendor_map = dict(gpu_vendor_map or {})
         self.default_gpu_vendor_flag = default_gpu_vendor_flag
+        self.gpu_first_prefixes = frozenset(gpu_first_prefixes or ())
 
     def _resolve_gpu_vendor_flag(self, queue_name: str) -> str:
         """partition-name prefix -> container GPU flag, e.g.
@@ -210,6 +223,17 @@ class SlurmBackend(SchedulerBackend):
         """True for a partition where no --gpus/--gres flag should be
         emitted at all (e.g. a unified CPU+GPU superchip partition)."""
         return any(queue_name.startswith(p) for p in self.no_gpu_flag_prefixes)
+
+    def queue_is_gpu_first(self, queue_name: str | None) -> bool:
+        name = queue_name or ""
+        return any(name.startswith(p) for p in self.gpu_first_prefixes)
+
+    def gpus_visible(self, spec: JobSpec) -> bool:
+        """Base rule, plus: a GPU directive passed through custom_attributes
+        (gres*, gpu*) is a GPU request that bypassed `gpus`."""
+        if any(k.startswith(("gres", "gpu")) for k in spec.attributes.custom_attributes):
+            return True
+        return super().gpus_visible(spec)
 
     def _attach_reasons(self, jobs: list[Job]) -> list[Job]:
         """For queued/held jobs, attach the squeue wait reason as
@@ -289,10 +313,8 @@ class SlurmBackend(SchedulerBackend):
 
     def render_script(self, spec: JobSpec) -> str:
         """Render a JobSpec as an sbatch script."""
-        res = spec.resources
-        gpu_requested = bool(res.gpus or res.gpu_cores_per_process)
         vendor_flag = self._resolve_gpu_vendor_flag(spec.attributes.queue_name)
-        return "\n".join(self._header(spec)) + render_body(spec, gpu_requested, vendor_flag)
+        return "\n".join(self._header(spec)) + render_body(spec, self.gpus_visible(spec), vendor_flag)
 
     def submit(self, spec: JobSpec) -> dict:
         """Write the rendered script on the cluster and sbatch it."""
