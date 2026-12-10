@@ -2269,6 +2269,80 @@ def check_repo() -> None:
         }
         assert _inline_local_refs(url_ref_schema) == url_ref_schema
 
+    # --- GPU visibility: CPU-first default, GPU-first override ----------
+    # Generic backends with a dummy slug; no registered facility is used.
+    _MASK = "export CUDA_VISIBLE_DEVICES=''"
+
+    def _vis_spec(queue="cpu", gpus=0, env=None, container=False, pre_launch="",
+                  exclusive=False, custom=None):
+        from hpc_agent_core.models import Container
+        return JobSpec(
+            name="vis", executable="true",
+            resources=ResourceSpec(node_count=1, gpus=gpus, exclusive_node_use=exclusive),
+            attributes=JobAttributes(duration=300, queue_name=queue,
+                                     custom_attributes=custom or {}),
+            environment=env or {},
+            pre_launch=pre_launch,
+            container=Container(image="img.sif") if container else None,
+        )
+
+    def _cvd_lines(text):
+        return [ln for ln in text.splitlines() if "CUDA_VISIBLE_DEVICES" in ln]
+
+    def render_body_masks_only_unrequested_nvidia():
+        from hpc_agent_core.compute.base import render_body
+        spec = _vis_spec()
+        assert _MASK in render_body(spec, False, "--nv").splitlines()
+        for requested, flag in ((True, "--nv"), (False, "--rocm"), (False, "")):
+            out = render_body(spec, requested, flag)
+            assert "CUDA_VISIBLE_DEVICES" not in out, (requested, flag, out)
+        # the keyword name is part of the facility-facing contract
+        assert _MASK in render_body(spec, gpu_requested=False, gpu_vendor_flag="--nv")
+
+    def caller_cuda_visible_devices_wins():
+        from hpc_agent_core.compute.base import render_body
+        for value, expected in (("0", "export CUDA_VISIBLE_DEVICES=0"),
+                                ("", "export CUDA_VISIBLE_DEVICES=''")):
+            out = render_body(_vis_spec(env={"CUDA_VISIBLE_DEVICES": value}), False, "--nv")
+            assert _cvd_lines(out) == [expected], (value, _cvd_lines(out))
+
+    def mask_precedes_pre_launch():
+        from hpc_agent_core.compute.base import render_body
+        out = render_body(_vis_spec(env={"FOO": "1"}, pre_launch="module load x"),
+                          False, "--nv").splitlines()
+        assert out.index(_MASK) < out.index("export FOO=1") < out.index("module load x"), out
+
+    def slurm_gpu_first_prefixes_keep_gpus_visible():
+        from hpc_agent_core.compute.slurm import SlurmBackend
+        be = SlurmBackend(facility="dummy", gpu_first_prefixes={"gpuq"})
+        assert _MASK not in be.render_script(_vis_spec(queue="gpuq-a"))
+        assert "--nv" in be.render_script(_vis_spec(queue="gpuq-a", container=True))
+        assert _MASK in be.render_script(_vis_spec(queue="cpu"))
+        assert "--nv" not in be.render_script(_vis_spec(queue="cpu", container=True))
+        everywhere = SlurmBackend(facility="dummy", gpu_first_prefixes={""})
+        assert _MASK not in everywhere.render_script(_vis_spec(queue="cpu"))
+        assert _MASK not in everywhere.render_script(_vis_spec(queue=""))
+        # no_gpu_flag_prefixes alone does not imply GPU-first
+        quiet = SlurmBackend(facility="dummy", no_gpu_flag_prefixes=frozenset({"sp"}))
+        assert _MASK in quiet.render_script(_vis_spec(queue="sp1"))
+
+    def gpu_directives_and_exclusive_suppress_mask():
+        from hpc_agent_core.compute.slurm import SlurmBackend
+        be = SlurmBackend(facility="dummy")
+        assert _MASK in be.render_script(_vis_spec())
+        for custom in ({"gres": "gpu:1"}, {"gpus-per-node": "1"}):
+            assert _MASK not in be.render_script(_vis_spec(custom=custom)), custom
+        assert _MASK not in be.render_script(_vis_spec(exclusive=True))
+
+    def gridengine_prologue_xor_mask():
+        from hpc_agent_core.compute.gridengine import GridEngineBackend
+        be = GridEngineBackend(facility="dummy")
+        gpu = be.render_script(_vis_spec(queue="all.q", gpus=1))
+        assert "SGE_HGR_gpu" in gpu and _MASK not in gpu, gpu
+        cpu = be.render_script(_vis_spec(queue="all.q", gpus=0))
+        assert _MASK in cpu and "SGE_HGR_gpu" not in cpu, cpu
+
+
     check("at least one facility is registered", facilities_exist)
     check("unknown facility errors clearly, listing valid slugs", unknown_facility_errors_clearly)
     check("slugs are lowercase and safe", slugs_are_url_and_identifier_safe)
@@ -2333,6 +2407,16 @@ def check_repo() -> None:
           every_facility_scoped_mcp_tool_checks_configuration_first)
     check("tool schemas inline local $refs",
           tool_schemas_have_no_local_ref_indirection)
+    check("render_body masks only unrequested NVIDIA GPUs",
+          render_body_masks_only_unrequested_nvidia)
+    check("a caller's CUDA_VISIBLE_DEVICES wins over the mask", caller_cuda_visible_devices_wins)
+    check("the GPU mask precedes pre_launch", mask_precedes_pre_launch)
+    check("Slurm gpu_first_prefixes keep GPUs visible",
+          slurm_gpu_first_prefixes_keep_gpus_visible)
+    check("GPU directives and exclusive nodes suppress the mask",
+          gpu_directives_and_exclusive_suppress_mask)
+    check("Grid Engine renders the GPU prologue or the mask, never both",
+          gridengine_prologue_xor_mask)
 
 
 def main() -> int:
