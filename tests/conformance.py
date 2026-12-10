@@ -124,6 +124,56 @@ def check_facility(slug: str) -> None:
         assert script.startswith("#!"), "rendered script has no shebang"
         assert "echo ok" in script, "rendered script lost the executable"
 
+    def caller_cuda_visible_devices_is_never_overridden():
+        """A CUDA_VISIBLE_DEVICES the caller set is the only one rendered,
+        whatever the facility's GPU-visibility policy."""
+        spec = bare_spec()
+        spec.environment = {"CUDA_VISIBLE_DEVICES": "1"}
+        try:
+            backend.apply_defaults(spec)
+            backend.validate_spec(spec)
+        except ValueError:
+            return  # actionable errors are judged by the check above
+        script = backend.render_script(spec)
+        exports = [ln for ln in script.splitlines() if "CUDA_VISIBLE_DEVICES=" in ln]
+        assert exports == ["export CUDA_VISIBLE_DEVICES=1"], exports
+
+    #: Queues whose GPUs come with the partition, so a job names no GPU.
+    _GPU_FIRST_QUEUES = {
+        "rccs-cloud": ("qc-gh200", "ng-dgx-m0"),
+        "roquo": ("roquo", "roquo_share"),
+        "miyabi": ("regular-g",),
+    }
+
+    def gpu_first_queues_are_never_masked():
+        for queue in _GPU_FIRST_QUEUES.get(slug, ()):
+            spec = bare_spec()
+            spec.attributes.queue_name = queue
+            if queue != "roquo_share":      # the free tier takes no account
+                spec.attributes.account = "conformance-account"
+            backend.apply_defaults(spec)
+            backend.validate_spec(spec)
+            assert not spec.resources.gpus, "guard must leave gpus unset"
+            script = backend.render_script(spec)
+            assert "export CUDA_VISIBLE_DEVICES=''" not in script, \
+                f"{queue}: GPUs hidden from a job on a GPU-first queue"
+
+    def cpu_only_machines_render_no_cuda_line():
+        if slug not in ("crux", "fugaku"):
+            return
+        spec = bare_spec()
+        # Name the mandatory per-user fields so the render does not depend on
+        # the machine's user config.
+        spec.attributes.account = "conformance-account"
+        if not spec.attributes.queue_name and slug == "fugaku":
+            spec.attributes.queue_name = "small"
+        try:
+            backend.apply_defaults(spec)
+            backend.validate_spec(spec)
+        except ValueError as e:
+            raise AssertionError(f"could not build a renderable spec: {e}")
+        assert "CUDA_VISIBLE_DEVICES" not in backend.render_script(spec)
+
     def defaults_then_validate_then_render():
         _defaults_then_validate_then_render()
 
@@ -1636,6 +1686,10 @@ def check_facility(slug: str) -> None:
     check("defaults -> validate -> render, or an actionable error", defaults_then_validate_then_render)
     check("same with no user config (a brand-new user)", defaults_then_validate_then_render_unconfigured)
     check("a defaulted queue reaches the script", rendered_script_has_a_queue)
+    check("a caller's CUDA_VISIBLE_DEVICES is never overridden",
+          caller_cuda_visible_devices_is_never_overridden)
+    check("GPU-first queues are never masked", gpu_first_queues_are_never_masked)
+    check("CPU-only machines render no CUDA line", cpu_only_machines_render_no_cuda_line)
     if slug == "rikyu":
         check("deterministic machine resource limits are enforced",
               machine_resource_limits_are_enforced)
