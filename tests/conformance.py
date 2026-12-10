@@ -2372,6 +2372,8 @@ def check_repo() -> None:
         assert _MASK not in be.render_script(_vis_spec(queue="gpuq-a"))
         assert "--nv" in be.render_script(_vis_spec(queue="gpuq-a", container=True))
         assert _MASK in be.render_script(_vis_spec(queue="cpu"))
+        assert _MASK not in be.render_script(_vis_spec(queue="cpu,gpuq-a"))
+        assert _MASK in be.render_script(_vis_spec(queue="cpu,other"))
         assert "--nv" not in be.render_script(_vis_spec(queue="cpu", container=True))
         everywhere = SlurmBackend(facility="dummy", gpu_first_prefixes={""})
         assert _MASK not in everywhere.render_script(_vis_spec(queue="cpu"))

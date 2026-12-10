@@ -37,6 +37,7 @@ documented port rather than guessed:
   no_gpu_flag_prefixes, which only means "emit no GPU flag" and does NOT
   imply GPU-first. A GPU directive passed through custom_attributes (keys
   starting "gres" or "gpu") also keeps GPUs visible.
+  A comma-separated partition list is GPU-first if any listed partition is.
 - gpu_vendor_map (dict[str, str]): partition-name-prefix -> container GPU
   flag, e.g. {"h200": "--nv", "mi300x": "--rocm"} for a dual-vendor cluster.
   Empty (the default) means single-vendor — every GPU job gets
@@ -225,8 +226,10 @@ class SlurmBackend(SchedulerBackend):
         return any(queue_name.startswith(p) for p in self.no_gpu_flag_prefixes)
 
     def queue_is_gpu_first(self, queue_name: str | None) -> bool:
-        name = queue_name or ""
-        return any(name.startswith(p) for p in self.gpu_first_prefixes)
+        # Slurm accepts a comma-separated partition list; the job may land on
+        # any of them, so GPU-first if any listed partition is.
+        parts = [part.strip() for part in (queue_name or "").split(",")]
+        return any(part.startswith(p) for part in parts for p in self.gpu_first_prefixes)
 
     def gpus_visible(self, spec: JobSpec) -> bool:
         """Base rule, plus: a GPU directive passed through custom_attributes
