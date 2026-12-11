@@ -173,7 +173,6 @@ completed an end-to-end check against the current live system.
 
 | slug | facility | scheduler | description |
 |---|---|---|---|
-| `cell2026` | cell2026 (Shinobu Lab) | gridengine + slurm | Dual-scheduler GPU cluster: Grid Engine on helix/kinase with managed RTX A4000s and durable qacct, plus no-accounting Slurm on beta/serine with unmanaged RTX 4000 Ada/RTX 5090 GPUs. |
 | `irene` | Irene (CEA TGCC) | bridge | CEA TGCC CPU-first system with AMD Rome, large-memory, and NVIDIA GPU partitions, accessed through the Bridge #MSUB/ccc_* scheduler interface. |
 | `tsubame` | TSUBAME4.0 (Science Tokyo) | gridengine | Science Tokyo's GPU-first H100 system, scheduled by Altair Grid Engine using fixed resource-type slices and TSUBAME group points. |
 <!-- FACILITY_TABLE:END -->
@@ -195,19 +194,6 @@ HOME=$(mktemp -d) .venv/bin/python tests/notebook_client.py
 ```
 
 ### P1
-
-- **The `fs_rm` refusal test can delete the test runner's own files.**
-  `tests/conformance.py:1032` sets `CELL2026_HOST=localhost` and calls the
-  real `fs_rm` over `["", " ", ".", "..", "/", "~", "~/", "*", "$HOME",
-  ".//"]`. `middleware.is_local_host("localhost")` is true, so this runs in
-  a bare local shell on the machine running the tests — no SSH, no cluster.
-  The `_RM_REFUSED` guard stops all ten today, but this test exists to catch
-  a regression *in that guard*, and the moment it regresses the test runs
-  `rm -r -- ~` against a real home directory instead of failing. The test's
-  only safety net is the code under test. Point it at an unreachable
-  non-local host, or patch `hpc_mcp.hpc_server.run_command`.
-  **Verified:** a canary file passed to `fs_rm("cell2026", ...)` under
-  `CELL2026_HOST=localhost` was really deleted from the local filesystem.
 
 - ~~**The configuration gate also blocks the tools that need no cluster.**~~
   **Fixed.** `get_facility`, `render_job_script` and the three docs tools
@@ -245,15 +231,6 @@ HOME=$(mktemp -d) .venv/bin/python tests/notebook_client.py
   the failure the facility note warns about. Give the template bullet an
   "unless the facility notes say otherwise" carve-out, or let
   `{{FACILITY_NOTES}}` override it. **Verified** in the rendered skill.
-
-- **cell2026's demo aborts on a correctly configured machine.** The demo
-  skill calls `get_projects` "to prove SSH is actually reachable" and says
-  to stop if it errors, but cell2026's `get_projects` now unconditionally
-  raises `NotImplementedError` (changed from `return []`).
-  Fugaku's `skill_notes/demo.md` was updated for this same mismatch;
-  cell2026's was not. **Verified** — the call raises; note the skill's stop
-  condition says "isn't configured" while the error says "does not
-  support", so the abort is likely but not certain.
 
 - **CI's fork-PR message sends contributors into a loop.** The step runs
   three generators (`.github/workflows/ci.yml:48-50`) but the error at
