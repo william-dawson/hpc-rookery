@@ -309,8 +309,8 @@ def check_facility(slug: str) -> None:
         """Octopus asks Slurm for job-total GPUs and nodes, keeps an explicit
         zero, and enforces the live per-partition caps.
 
-        Expected values come from the live Slurm tables of 2026-12-02
-        (octopus_gpu_request_shape findings), never from the code: MaxNodes
+        Expected values come from the live Slurm tables of 2026-12-02,
+        never from the code: MaxNodes
         3/3/1/1, `--gpus < -N` refused, CPU-only jobs accepted, 8 GPUs and
         192 cores per node. Rows are collected and reported together so one
         run names every row that is red.

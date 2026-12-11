@@ -8,7 +8,7 @@ user-invocable: true
 
 Every tool call in this skill uses `facility="octopus"`.
 
-Octopus is GPU-only and dual-vendor. Choose the software target first:
+Octopus is a dual-vendor GPU cluster. Choose the software target first:
 
 - NVIDIA CUDA/NVHPC -> `h200` (up to 8h) or `h200-long`.
 - AMD ROCm -> `mi300x` (up to 8h) or `mi300x-long`.
