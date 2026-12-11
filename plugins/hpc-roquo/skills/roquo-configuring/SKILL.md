@@ -17,8 +17,7 @@ docs search should use vector rather than keyword matching):
 ```json
 {
   "ssh": {
-    "host": "login.roquo.qc.r-ccs.riken.jp",
-    "user": "<your-username>"
+    "host": "<your-username>@login.roquo.qc.r-ccs.riken.jp"
   },
   "defaults": {
     "account": "<your-project>"

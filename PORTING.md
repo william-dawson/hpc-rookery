@@ -187,6 +187,7 @@ later only conflicts on the lines above; re-run the block rather than
 resolving by hand. Never open an upstream PR from a branch that contains the
 repoint commit.
 
+## 1. Learn the target machine before writing anything
 
 Answer these from the machine's real, official documentation (see §2 for
 how to turn that into your guide) and, if you have SSH access already, by
@@ -218,6 +219,10 @@ assumptions *before* writing a line of port code, not after.
     flag, e.g. `--nv` vs `--rocm`, chosen by partition)?
   - Any partitions that need **no** GPU flag at all (e.g. a unified
     CPU+GPU superchip where the GPU is simply always present)?
+  - Does the flag count GPUs per job or per node? The job schema describes
+    `resources.gpus` as the total for the job, but `--gres=gpu:N` and
+    `--gpus-per-node` count per node. If your port counts per node, say so
+    plainly in `skill_notes/submitting-jobs.md`, with a multi-node example.
 - **Grid Engine specifics** (if applicable): is there one real queue with
   node selection done via a host pin (`-l hostname=<host>`) because naming
   a host directly as a queue is rejected? What parallel environment(s)
@@ -232,7 +237,11 @@ assumptions *before* writing a line of port code, not after.
 - **Software environment**: Lmod/environment-modules? Spack? Containers
   only? Conda/venv only? This shapes your guide, not your code.
 - **Login mechanics**: SSH hostname, how a new key gets registered (a web
-  portal? emailing an admin? self-service?).
+  portal? emailing an admin? self-service?). The server cannot answer a
+  prompt, so decide how it will authenticate: a key; a multiplexed
+  connection the user opens by hand, for sites that ask for a one-time code
+  (see `crux` and `miyabi`); or a password file (`computer.passfile`, needs
+  `sshpass`) if the user chooses that.
 - **Account/project**: is `--account` mandatory, optional with a
   machine-side default, or unused entirely?
 - **Connection quirks** (rare): does this facility need a different
@@ -432,6 +441,10 @@ the real login hostname, and any extra config key your machine requires.
 your machine requires a project account, put it in the example, because
 that JSON is what the user will copy.
 
+Under `"ssh"`, only `"host"` is read. A `"user"` key there is silently
+ignored, so write the username into the host (`<user>@login.example.org`)
+or set `"computer": {"user": "<user>"}`.
+
 What not to put there: anything generic (the config file's location, how to
 verify, the skill name) is already supplied around your text. Keep it to
 what only you know.
@@ -455,16 +468,17 @@ there.
 Construct one of the two ready-made backends with the answers from §1, or
 subclass `SchedulerBackend` yourself if neither fits. **Match the nearest
 real precedent below rather than inventing your own combination from
-scratch** — every combination shown here is verified against a real
-facility, not guessed:
+scratch.** Rows that name no live-validated facility say so; treat those as
+untested:
 
 | Facility shape | Backend construction |
 |---|---|
-| Slurm, accounting on, job-total `--gpus=N`, single GPU vendor, Slurm derives node count | `SlurmBackend(facility=SLUG, has_accounting=True, gpu_request_style="gpus_total")` |
-| Slurm, accounting on, untyped `--gres=gpu:N`, dual GPU vendor, `--nodes` always explicit | `SlurmBackend(facility=SLUG, has_accounting=True, gpu_request_style="gres", gpu_vendor_map={"h200": "--nv", "mi300x": "--rocm"})` |
+| Slurm, accounting on, job-total `--gpus=N`, single GPU vendor, Slurm derives node count | `SlurmBackend(facility=SLUG, has_accounting=True, gpu_request_style="gpus_total")` — see `facilities/rikyu/facility.py` |
+| The same, with two GPU vendors chosen by partition | `SlurmBackend(facility=SLUG, has_accounting=True, gpu_request_style="gpus_total", gpu_vendor_map={"h200": "--nv", "mi300x": "--rocm"})` — see `facilities/octopus/facility.py` |
+| Slurm, accounting on, untyped `--gres=gpu:N` (**counted per node**), `--nodes` always explicit | `SlurmBackend(facility=SLUG, has_accounting=True, gpu_request_style="gres")` — see `facilities/roquo/facility.py` |
 | Slurm, accounting on, job-total `--gpus=N` **but** `--nodes` always explicit, some partitions need no GPU flag at all | `SlurmBackend(facility=SLUG, has_accounting=True, gpu_request_style="gpus_total", nodes_always_explicit=True, no_gpu_flag_prefixes=frozenset({"qc-gh200", "ng-dgx-m"}))` — see `facilities/rccs_cloud/facility.py` |
-| Slurm, accounting **off** (a small/lab-scale machine), untyped `--gres=gpu:N` | `SlurmBackend(facility=SLUG, has_accounting=False, gpu_request_style="gres")` — note: this path degrades `get_recent_statuses` to "current live queue only" and is less battle-tested; verify against a real submitted job, not just `doctor` passing |
-| Grid Engine, one real queue, some queue-like names are actually host pins | `GridEngineBackend(facility=SLUG, default_queue="all.q", host_pins={"nodeA", "nodeB"}, queue_aliases={"gpu"})` |
+| Slurm, accounting **off** (a small/lab-scale machine), untyped `--gres=gpu:N` | `SlurmBackend(facility=SLUG, has_accounting=False, gpu_request_style="gres")` — note: no live-validated facility uses this path; it degrades `get_recent_statuses` to "current live queue only"; verify against a real submitted job, not just `doctor` passing |
+| Grid Engine, one real queue, some queue-like names are actually host pins | `GridEngineBackend(facility=SLUG, default_queue="all.q", host_pins={"nodeA", "nodeB"}, queue_aliases={"gpu"})` — no live-validated facility uses it |
 
 ### What a backend must and may implement
 
@@ -578,6 +592,23 @@ covered by any constructor knob), override `render_script` the way
 `_header()`/`render_body()` helpers and add your one extra line, rather
 than reimplementing script rendering from scratch.
 
+### Traps when you render or parse for yourself
+
+Each of these has happened in a real port.
+
+- **Home shorthands.** Directive lines are not shell-evaluated, and a quoted
+  path in a `cd` is not expanded. Pass paths through
+  `hpc_agent_core.middleware.norm_path`, and render a spec using both `~` and
+  `$HOME`.
+- **Queue names that are not real queues.** If your `_header()` removes or
+  rewrites the queue or partition line, the inherited `update()` will still
+  send your alias to the scheduler. Override `update()` too.
+- **Status output.** Ask for JSON or XML if the scheduler offers it. Plain
+  text output is often wrapped, which silently drops fields.
+- **Missing fields.** An accounting record with no exit status is not proof
+  of success. Report it as unknown, or say in the status message that the
+  exit status is unavailable.
+
 ## 7. The facility manifest and your skills — `facility.json` and `skill_notes/`
 
 ### `facility.json` — small, feeds the facility table
@@ -683,9 +714,8 @@ anything that would otherwise mean hardcoding your own slug repeatedly —
 e.g. write `` `facility="{{SLUG}}"` `` in an example rather than typing the
 literal slug by hand, so the example can't drift out of sync with
 `facility.json` if the slug ever changes. (You don't have to use them —
-the two facilities onboarded so far wrote the literal slug directly in
-every example instead, which is equally correct, just a little more
-typing. Either is fine; pick whichever you find more readable.)
+several facilities write the literal slug directly in their examples
+instead, which is equally correct, just a little more typing. Either is fine; pick whichever you find more readable.)
 
 After adding or editing anything under `skill_notes/`, regenerate:
 
@@ -745,6 +775,7 @@ Commit both.
 ```bash
 python scripts/render_facility_tables.py          # after editing facility.json
 python scripts/render_skills.py                   # after editing skill_notes/
+python scripts/render_plugins.py                  # after adding a facility or bumping a version
 python scripts/check_wheel_data.py                # your data/ really ships in a wheel
 
 .venv/bin/python tests/conformance.py             # offline; the shared per-facility behavioral checks
@@ -753,11 +784,18 @@ python scripts/check_wheel_data.py                # your data/ really ships in a
 .venv/bin/python tests/live_smoke.py --job mymachine   # + submits a real tiny job on your facility
 ```
 
-You don't strictly have to run the two `render_*` scripts — CI runs them on
+You don't strictly have to run the three `render_*` scripts — CI runs them on
 your pull request and commits the result back to your branch. Run them
 locally anyway if you want to see your skills as the agent will read them
 before anyone else does. (A PR from a *fork* can't be written to, so there
 CI tells you to run them and commit.)
+
+**Plugin versions.** Clients cache skills by plugin version, so a change to
+an existing facility's skills needs a bump: edit `version` in
+`plugins/hpc-<slug>/.codex-plugin/plugin.json`, then run
+`render_plugins.py`. A new facility's pack starts at `0.1.0` automatically.
+Adding a facility also changes the base `hpc` plugin's facility table;
+maintainers bump that version when they merge.
 
 Run `tests/conformance.py` first — it needs no cluster and catches the
 common facility mistakes (a default that overwrites a caller's value, an
@@ -856,7 +894,7 @@ change the repository URL — and which never goes into an upstream PR.)
 - `templates/skills/*.md.tmpl` — shared across every facility; see §7's
   note on why a template edit is a separate, deliberate change.
 - `scripts/*.py` (`render_facility_tables`, `render_skills`,
-  `check_wheel_data`) — run them, don't edit them.
+  `render_plugins`, `check_wheel_data`) — run them, don't edit them.
 - `hpc_agent_core/` — the shared engine. If your facility needs something
   it doesn't offer, re-read §0a: the answer is nearly always a hook
   override or a `register_facility()` argument in your own directory.
@@ -871,7 +909,8 @@ of your notes, not something you hand-edit directly (an edit there is
 overwritten the next time anyone runs `render_skills.py`) — edit the
 `skill_notes/` source instead and regenerate.
 
-`tests/conformance.py` is the one shared file you may **add** to: when your
+Two shared files are yours to **add** to: the `JOB_DEFAULTS` entry in
+`tests/live_smoke.py` (§9), and `tests/conformance.py`. When your
 facility establishes a behavior every facility should honor, put the
 assertion there so it applies to machines onboarded later too (§0a,
 "making duplication safe"). Don't weaken an existing case to make your

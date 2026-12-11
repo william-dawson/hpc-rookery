@@ -1605,6 +1605,9 @@ def check_facility(slug: str) -> None:
         )
         assert fac.config_example, "no config_example registered"
         assert "ssh" in fac.config_example, "config_example has no ssh section"
+        # Only ssh.host is read; anything else there is silently ignored.
+        ignored = set(fac.config_example["ssh"]) - {"host"}
+        assert not ignored, f"config_example has ignored ssh keys: {ignored}"
 
         with no_user_config(slug):
             text = config.setup_instructions(slug)

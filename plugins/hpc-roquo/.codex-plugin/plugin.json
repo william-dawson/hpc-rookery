@@ -1,6 +1,6 @@
 {
   "name": "hpc-roquo",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Facility-specific HPC workflow skills for ROQUO (RIKEN R-CCS). Install the hpc base plugin first for MCP tools.",
   "author": {
     "name": "William Dawson",

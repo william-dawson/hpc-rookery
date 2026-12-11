@@ -41,7 +41,7 @@ FACILITY = config.register_facility(
     embed_model="bge-m3:567m",
     docs_cite_url="",
     config_example={
-        "ssh": {"host": "login.roquo.qc.r-ccs.riken.jp", "user": "<your-username>"},
+        "ssh": {"host": "<your-username>@login.roquo.qc.r-ccs.riken.jp"},
         "defaults": {"account": "<your-project>"},
     },
     setup_help=(
