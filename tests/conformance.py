@@ -306,65 +306,285 @@ def check_facility(slug: str) -> None:
             )
 
     def octopus_dual_vendor_defaults_and_limits_are_enforced():
-        """Exercise the dual-vendor mapping without needing either GPU."""
+        """Octopus asks Slurm for job-total GPUs and nodes, keeps an explicit
+        zero, and enforces the live per-partition caps.
+
+        Expected values come from the live Slurm tables of 2026-12-02
+        (octopus_gpu_request_shape findings), never from the code: MaxNodes
+        3/3/1/1, `--gpus < -N` refused, CPU-only jobs accepted, 8 GPUs and
+        192 cores per node. Rows are collected and reported together so one
+        run names every row that is red.
+        """
         if slug != "octopus":
             return
 
-        default = bare_spec()
-        backend.apply_defaults(default)
-        backend.validate_spec(default)
-        assert default.attributes.queue_name == "h200"
-        assert default.resources.gpus == 1
-        script = backend.render_script(default)
-        assert "#SBATCH --partition=h200" in script
-        assert "#SBATCH --gres=gpu:1" in script
+        import asyncio
+        from hpc_mcp.hpc_server import get_facility, mcp as hpc_server
+        from mcp.server.mcpserver.exceptions import ToolError
 
-        for queue, expected, forbidden in [
-            ("h200", "--nv", "--rocm"),
-            ("mi300x", "--rocm", "--nv"),
-        ]:
+        red: list[str] = []
+
+        def row(label, fn):
+            try:
+                fn()
+            except Exception as exc:
+                red.append(f"{label}: {type(exc).__name__}: {exc}")
+
+        def local(resources, queue="h200", duration=300, **extra):
+            """defaults -> validate -> render on the backend; returns the script."""
             spec = JobSpec(
-                executable="echo ok",
-                container={"image": "$HOME/test.sif"},
-                attributes={"queue_name": queue, "duration": 300},
-                resources={"gpus": 2},
+                executable="echo ok", resources=resources,
+                attributes={"queue_name": queue, "duration": duration},
+                **extra,
             )
             backend.apply_defaults(spec)
             backend.validate_spec(spec)
-            rendered = backend.render_script(spec)
-            assert f"#SBATCH --partition={queue}" in rendered
-            assert "#SBATCH --gres=gpu:2" in rendered
-            assert expected in rendered
-            assert forbidden not in rendered
+            return backend.render_script(spec)
 
-        invalid = [
-            ({"queue_name": "gpu"}, {}),
-            ({"queue_name": "h200"}, {"gpus": 9}),
-            ({"queue_name": "h200"}, {"node_count": 2, "gpus": 1}),
-            ({"queue_name": "h200"}, {"gpus": 1, "processes_per_node": 193}),
-            ({"queue_name": "h200"}, {"gpus": 1, "memory": 2_317_611 * 1024**2}),
-            ({"queue_name": "mi300x", "duration": "08:00:01"}, {"gpus": 1}),
-        ]
-        for attributes, resources in invalid:
-            bad = JobSpec(
-                executable="true", resources=resources, attributes=attributes,
-            )
-            backend.apply_defaults(bad)
+        def lines(script):
+            return [ln for ln in script.splitlines() if ln.startswith("#SBATCH")]
+
+        def gpu_lines(script):
+            return [ln for ln in lines(script)
+                    if "--gpus" in ln or "--gres" in ln]
+
+        def refusal(resources, queue="h200", duration=300):
+            """The ValueError text for a refused shape; fails if accepted."""
             try:
-                backend.validate_spec(bad)
-            except ValueError:
-                continue
+                local(resources, queue, duration)
+            except ValueError as exc:
+                return str(exc)
             raise AssertionError(
-                f"Octopus accepted invalid spec: attributes={attributes}, "
-                f"resources={resources}"
-            )
+                f"accepted on {queue}: resources={resources}")
 
-        long_job = JobSpec(
-            executable="true", resources={"gpus": 1},
-            attributes={"queue_name": "mi300x-long", "duration": "2-00:00:00"},
-        )
-        backend.apply_defaults(long_job)
-        backend.validate_spec(long_job)
+        def via_mcp(spec):
+            """The real MCP render_job_script entry with a JSON-shaped spec."""
+            with no_user_config(slug):
+                result = asyncio.run(hpc_server.call_tool(
+                    "render_job_script", {"facility": slug, "spec": spec}))
+            return result.structured_content["result"]
+
+        def via_mcp_refused(spec):
+            try:
+                via_mcp(spec)
+            except ToolError as exc:
+                return str(exc)
+            raise AssertionError(f"MCP accepted spec={spec}")
+
+        # --- G1: job-total GPUs (unit) ---------------------------------
+        def g1_default():
+            default = bare_spec()
+            backend.apply_defaults(default)
+            backend.validate_spec(default)
+            assert default.attributes.queue_name == "h200"
+            assert default.resources.gpus == 1
+            script = backend.render_script(default)
+            assert "#SBATCH --partition=h200" in script
+            assert gpu_lines(script) == ["#SBATCH --gpus=1"], gpu_lines(script)
+
+        def g1_vendors():
+            for queue, expected, forbidden in [
+                ("h200", "--nv", "--rocm"),
+                ("mi300x", "--rocm", "--nv"),
+            ]:
+                rendered = local({"gpus": 2}, queue,
+                                 container={"image": "$HOME/test.sif"})
+                assert f"#SBATCH --partition={queue}" in rendered
+                assert gpu_lines(rendered) == ["#SBATCH --gpus=2"], (
+                    queue, gpu_lines(rendered))
+                assert expected in rendered
+                assert forbidden not in rendered
+
+        def g1_total_not_per_node():
+            script = local({"node_count": 2, "gpus": 16})
+            assert gpu_lines(script) == ["#SBATCH --gpus=16"], gpu_lines(script)
+            assert "#SBATCH --nodes=2" in script
+
+        row("G1 default {} -> --gpus=1, no --gres", g1_default)
+        row("G1 both vendors render --gpus=2", g1_vendors)
+        row("G1 {node_count:2, gpus:16} -> --gpus=16 --nodes=2", g1_total_not_per_node)
+
+        # --- G2: omitted vs explicit zero, through the MCP entry --------
+        base = {"executable": "true", "attributes": {"duration": 300}}
+
+        def g2(resources, expect):
+            spec = dict(base)
+            if resources is not None:
+                spec["resources"] = resources
+            script = via_mcp(spec)
+            assert gpu_lines(script) == expect, (resources, gpu_lines(script))
+
+        row("G2 omitted resources -> --gpus=1", lambda: g2(None, ["#SBATCH --gpus=1"]))
+        row("G2 {} -> --gpus=1", lambda: g2({}, ["#SBATCH --gpus=1"]))
+        row("G2 {gpus:0} -> no GPU line", lambda: g2({"gpus": 0}, []))
+        row("G2 {gpu_cores_per_process:null} -> --gpus=1 (null is omitted)",
+            lambda: g2({"gpu_cores_per_process": None}, ["#SBATCH --gpus=1"]))
+        row("G2 {gpu_cores_per_process:2} -> --gpus=2",
+            lambda: g2({"gpu_cores_per_process": 2}, ["#SBATCH --gpus=2"]))
+        row("G2 {gpus:0, gpu_cores_per_process:2} refused",
+            lambda: via_mcp_refused(
+                {**base, "resources": {"gpus": 0, "gpu_cores_per_process": 2}}))
+
+        # --- G3: per-partition node caps (live MaxNodes 3/3/1/1) --------
+        def g3_accept(queue, nodes):
+            script = local({"node_count": nodes, "gpus": nodes}, queue)
+            if nodes > 1:       # a single node is the scheduler default
+                assert f"#SBATCH --nodes={nodes}" in script, lines(script)
+            assert gpu_lines(script) == [f"#SBATCH --gpus={nodes}"], gpu_lines(script)
+
+        def g3_refuse(queue, nodes, cap):
+            msg = refusal({"node_count": nodes, "gpus": nodes}, queue)
+            assert "node" in msg.lower() and queue in msg, msg
+            assert f"{cap} node" in msg, f"cap {cap} not named: {msg}"
+
+        for queue, cap in [("h200", 3), ("h200-long", 3),
+                           ("mi300x", 1), ("mi300x-long", 1)]:
+            row(f"G3 {queue} {cap} node(s) accepted",
+                lambda q=queue, c=cap: g3_accept(q, c))
+            row(f"G3 {queue} {cap + 1} nodes refused naming the node cap",
+                lambda q=queue, c=cap: g3_refuse(q, c + 1, c))
+
+        # --- G4: bounds scale with nodes ---------------------------------
+        def accepts(resources, queue="h200"):
+            local(resources, queue)
+
+        def refuses(resources, word):
+            msg = refusal(resources)
+            assert word in msg.lower(), (word, msg)
+
+        row("G4 16 GPUs @2 nodes accepted",
+            lambda: accepts({"node_count": 2, "gpus": 16}))
+        row("G4 17 GPUs @2 nodes refused",
+            lambda: refuses({"node_count": 2, "gpus": 17}, "gpus"))
+        row("G4 9 GPUs @1 node refused",
+            lambda: refuses({"gpus": 9}, "gpus"))
+        row("G4 process_count 384 @2 nodes accepted",
+            lambda: accepts({"node_count": 2, "gpus": 16, "process_count": 384}))
+        row("G4 process_count 385 @2 nodes refused",
+            lambda: refuses({"node_count": 2, "gpus": 16, "process_count": 385}, "core"))
+        row("G4 processes_per_node 192 @2 nodes accepted",
+            lambda: accepts({"node_count": 2, "gpus": 2, "processes_per_node": 192}))
+        row("G4 processes_per_node 193 @2 nodes refused",
+            lambda: refuses({"node_count": 2, "gpus": 2, "processes_per_node": 193}, "core"))
+        row("G4 process_count 2 with processes_per_node 192 @2 nodes accepted",
+            lambda: accepts({"node_count": 2, "gpus": 2, "process_count": 2,
+                             "processes_per_node": 192}))
+        row("G4 process_count 2 with processes_per_node 500 @2 nodes refused",
+            lambda: refuses({"node_count": 2, "gpus": 2, "process_count": 2,
+                             "processes_per_node": 500}, "core"))
+        row("G4 {node_count:2} with gpus omitted refused, says the 1 was defaulted",
+            lambda: refuses({"node_count": 2}, "omitted"))
+        row("G4 {node_count:2, gpus:1} refused (fewer GPUs than nodes)",
+            lambda: refuses({"node_count": 2, "gpus": 1}, "node_count"))
+        row("G4 {node_count:3, gpus:2} refused (fewer GPUs than nodes)",
+            lambda: refuses({"node_count": 3, "gpus": 2}, "node_count"))
+        row("G4 {node_count:3, gpus:3} accepted",
+            lambda: accepts({"node_count": 3, "gpus": 3}))
+
+        def g4_cpu_only_multinode():
+            script = local({"node_count": 2, "gpus": 0})
+            assert gpu_lines(script) == [], gpu_lines(script)
+            assert "#SBATCH --nodes=2" in script
+
+        row("G4 {node_count:2, gpus:0} accepted, no GPU line", g4_cpu_only_multinode)
+
+        # --- G5: advertised = enforced -----------------------------------
+        def seconds(clock):
+            hours, minutes, secs = (int(x) for x in clock.split(":"))
+            return hours * 3600 + minutes * 60 + secs
+
+        def g5_nodes(part):
+            cap = part["max_nodes_per_job_recorded"]
+            assert isinstance(cap, int) and cap >= 1, part
+            local({"node_count": cap, "gpus": cap}, part["name"])
+            try:
+                local({"node_count": cap + 1, "gpus": cap + 1}, part["name"])
+            except ValueError:
+                return
+            raise AssertionError(
+                f"{part['name']}: get_facility advertises "
+                f"max_nodes_per_job_recorded={cap} but {cap + 1} nodes pass")
+
+        def g5_gpus(part):
+            nodes = part["max_nodes_per_job_recorded"]
+            total = part["gpus_per_node"] * nodes
+            local({"node_count": nodes, "gpus": total}, part["name"])
+            try:
+                local({"node_count": nodes, "gpus": total + 1}, part["name"])
+            except ValueError:
+                return
+            raise AssertionError(
+                f"{part['name']}: {total} GPUs on {nodes} node(s) advertised "
+                f"(gpus_per_node={part['gpus_per_node']}) but {total + 1} pass")
+
+        def g5_cores(part):
+            cores = part["cpus_per_node"]
+            local({"processes_per_node": cores}, part["name"])
+            try:
+                local({"processes_per_node": cores + 1}, part["name"])
+            except ValueError:
+                return
+            raise AssertionError(
+                f"{part['name']}: cpus_per_node={cores} advertised but "
+                f"{cores + 1} processes per node pass")
+
+        def g5_time(part):
+            limit = part["max_time"]
+            if limit == "UNLIMITED":
+                return
+            limit = seconds(limit)
+            local({}, part["name"], duration=limit)
+            try:
+                local({}, part["name"], duration=limit + 1)
+            except ValueError:
+                return
+            raise AssertionError(
+                f"{part['name']}: max_time={part['max_time']} advertised but "
+                f"{limit + 1} s passes")
+
+        with no_user_config(slug):
+            advertised = get_facility(slug)["partitions"]
+        assert advertised, "get_facility served no partitions"
+        for part in advertised:
+            for what, fn in [("node cap", g5_nodes), ("GPUs per node", g5_gpus),
+                             ("cores per node", g5_cores), ("max_time", g5_time)]:
+                row(f"G5 {part['name']} advertised {what} is the enforced one",
+                    lambda p=part, f=fn: f(p))
+
+        # --- rows kept from the previous check ---------------------------
+        def invalid_rows():
+            invalid = [
+                ({"queue_name": "gpu"}, {}),
+                ({"queue_name": "h200"}, {"gpus": 1, "processes_per_node": 193}),
+                ({"queue_name": "h200"}, {"gpus": 1, "memory": 2_317_611 * 1024**2}),
+                ({"queue_name": "mi300x", "duration": "08:00:01"}, {"gpus": 1}),
+            ]
+            for attributes, resources in invalid:
+                bad = JobSpec(
+                    executable="true", resources=resources, attributes=attributes,
+                )
+                backend.apply_defaults(bad)
+                try:
+                    backend.validate_spec(bad)
+                except ValueError:
+                    continue
+                raise AssertionError(
+                    f"Octopus accepted invalid spec: attributes={attributes}, "
+                    f"resources={resources}"
+                )
+
+        def long_job_accepted():
+            long_job = JobSpec(
+                executable="true", resources={"gpus": 1},
+                attributes={"queue_name": "mi300x-long", "duration": "2-00:00:00"},
+            )
+            backend.apply_defaults(long_job)
+            backend.validate_spec(long_job)
+
+        row("kept: gpu queue, ppn 193, memory, 8-hour rows refused", invalid_rows)
+        row("kept: mi300x-long accepts a two-day job", long_job_accepted)
+
+        assert not red, f"{len(red)} octopus row(s) red:\n  " + "\n  ".join(red)
 
     def tsubame_resource_types_and_trial_limits_are_enforced():
         """Exercise TSUBAME's non-generic Grid Engine resource dialect."""

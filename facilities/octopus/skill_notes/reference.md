@@ -3,7 +3,9 @@ eight-GPU H200 nodes, one eight-GPU MI300X node, 192 CPU cores and about
 2.3 TB usable memory per node, four vendor-specific partitions, and shared
 Lustre storage.
 
-The separate Octopus-Agent migration and this hub port lacked live SSH
-access. Say so when a dated partition, module, storage, or accounting fact
-matters, and use typed live tools where possible. Any raw module or scheduler
+Partition limits, QOS, GPU defaults and module versions were re-read live
+(read-only) on 2026-12-02; storage facts are older recorded values, and the
+hub's submit path has run single-node jobs on both vendors and a two-node H200
+job. Say so when a dated partition,
+module, storage, or accounting fact matters, and use typed live tools where possible. Any raw module or scheduler
 inspection follows the remote-command permission workflow.
