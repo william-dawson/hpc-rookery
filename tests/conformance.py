@@ -2182,6 +2182,36 @@ def check_repo() -> None:
         assert "#$ -o outputs/out.log" in ge_script
         assert "#$ -e outputs/err.log" in ge_script
 
+        spaced = spec.model_copy(update={
+            "directory": "$HOME/run dir",
+            "stdout_path": "~/run dir/out.log",
+            "stderr_path": "~/run dir/err.log",
+        })
+        spaced_script = ge.render_script(spaced)
+        assert "#$ -wd 'run dir'" in spaced_script, spaced_script
+        assert "#$ -o 'run dir/out.log'" in spaced_script, spaced_script
+        assert "#$ -e 'run dir/err.log'" in spaced_script, spaced_script
+
+    def gridengine_does_not_assume_success():
+        """A qacct record must show both result fields to count as completed."""
+        from hpc_agent_core.compute.gridengine import GridEngineBackend
+
+        ge = GridEngineBackend("test")
+        rows = [
+            ({"failed": "0", "exit_status": "0"}, "completed"),
+            ({"failed": "0", "exit_status": "2"}, "failed"),
+            ({"failed": "100 : assumedly after job", "exit_status": "0"}, "failed"),
+            ({"failed": "1"}, "failed"),
+            ({"exit_status": "137 (Killed)"}, "failed"),
+            ({"failed": "0"}, "unknown"),
+            ({"exit_status": "0"}, "unknown"),
+            ({"failed": "", "exit_status": ""}, "unknown"),
+            ({}, "unknown"),
+        ]
+        for record, expected in rows:
+            got = ge._job_from_qacct({"jobnumber": "1", **record}).status.state.value
+            assert got == expected, f"{record}: expected {expected}, got {got}"
+
     def fugaku_update_quotes_duration_as_one_argument():
         from facilities.fugaku.compute import PJMBackend
 
@@ -2564,6 +2594,8 @@ def check_repo() -> None:
           process_count_is_an_alternative_to_ppn)
     check("scheduler directives normalize home-directory shorthand",
           home_shorthand_is_normalized_for_scheduler_paths)
+    check("Grid Engine accounting never assumes a job succeeded",
+          gridengine_does_not_assume_success)
     check("Fugaku update quotes duration as one argument",
           fugaku_update_quotes_duration_as_one_argument)
     check("Fugaku PJM accounting exposes groups and points",
