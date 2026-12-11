@@ -17,10 +17,10 @@ docs search should use vector rather than keyword matching):
 ```json
 {
   "ssh": {
-    "host": "adastra.cines.fr",
-    "user": "<CINES login>"
+    "host": "adastra.cines.fr"
   },
   "computer": {
+    "user": "<CINES login>",
     "passfile": "<absolute path to your private password file>"
   }
 }
@@ -28,7 +28,7 @@ docs search should use vector rather than keyword matching):
 
 ## What must be true before it can connect
 
-CINES requires password authentication. Confirm an interactive SSH login and the server host key first. Set computer.passfile to a private password file and install sshpass locally. Job submissions require an account from get_projects, supplied in attributes.account or defaults.account.
+CINES requires password authentication. Confirm an interactive SSH login and the server host key first. Set computer.user to your CINES login, set computer.passfile to a private password file, and install sshpass locally. Job submissions require an account from get_projects, supplied in attributes.account or defaults.account.
 
 ## Guided setup — interview the user, then write the file
 
@@ -37,7 +37,12 @@ about what's missing or being changed.
 
 1. **SSH** — ask how they reach this facility's login node:
 
-Adastra uses password-based SSH at `adastra.cines.fr`. Confirm the host key interactively, install `sshpass`, and set `computer.passfile` in `~/.hpc-agent/adastra.json` to an absolute path readable only by you. Use the Rookery configuration example for the CINES username. After connectivity works, call `get_projects` and choose the project to charge before submitting.
+Confirm password-based SSH to `adastra.cines.fr` and verify the host key.
+In `~/.hpc-agent/adastra.json`, set `computer.user` to your CINES login and
+`computer.passfile` to an absolute path readable only by you. Install
+`sshpass` locally. If you connect through an SSH alias, use that alias for
+`ssh.host` to retain your local jump-host settings. Run the doctor and use
+`get_projects` to identify a base CINES project for submissions.
 
    - **Running the agent session directly on this facility's own
      front-end/login node** (not a personal laptop)? Use

@@ -1929,6 +1929,35 @@ def check_repo() -> None:
             got = ge._job_from_qacct({"jobnumber": "1", **record}).status.state.value
             assert got == expected, f"{record}: expected {expected}, got {got}"
 
+    def adastra_configuration_supplies_ssh_username():
+        from hpc_agent_core.middleware import get_frontend
+
+        login = "cines-test-login"
+        example = json.dumps(config.get_facility("adastra").config_example)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = pathlib.Path(tmpdir) / "adastra.json"
+            path.write_text(example.replace("<CINES login>", login))
+            with patch.dict(os.environ, {"ADASTRA_CONFIG": str(path), "ADASTRA_HOST": ""}):
+                assert get_frontend("adastra").userhost == f"{login}@adastra.cines.fr"
+
+    def adastra_queue_update_is_refused():
+        backend = get_backend("adastra")
+        spec = JobSpec(executable="true", attributes={"queue_name": "mi300", "duration": 300})
+        with patch("hpc_agent_core.compute.slurm.run_command") as run:
+            try:
+                backend.update("123", spec)
+            except ValueError as exc:
+                assert "Omit attributes.queue_name" in str(exc)
+            else:
+                raise AssertionError("Adastra accepted a queue update")
+            run.assert_not_called()
+
+        spec = JobSpec(executable="true", attributes={"duration": 300})
+        with patch("hpc_agent_core.compute.slurm.run_command") as run, \
+                patch.object(backend, "get_statuses", return_value=[]):
+            backend.update("123", spec)
+            run.assert_called_once_with("adastra", "scontrol update JobId=123 TimeLimit=00:05:00")
+
     def fugaku_update_quotes_duration_as_one_argument():
         from facilities.fugaku.compute import PJMBackend
 
@@ -2313,6 +2342,10 @@ def check_repo() -> None:
           home_shorthand_is_normalized_for_scheduler_paths)
     check("Grid Engine accounting never assumes a job succeeded",
           gridengine_does_not_assume_success)
+    check("Adastra example configuration passes the CINES username to SSH",
+          adastra_configuration_supplies_ssh_username)
+    check("Adastra rejects queue updates and permits walltime changes",
+          adastra_queue_update_is_refused)
     check("Fugaku update quotes duration as one argument",
           fugaku_update_quotes_duration_as_one_argument)
     check("Fugaku PJM accounting exposes groups and points",

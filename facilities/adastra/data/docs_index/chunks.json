@@ -1,26 +1,38 @@
 [
   {
-    "breadcrumb": "Adastra at CINES > Connecting",
+    "breadcrumb": "Adastra at CINES > Connecting and choosing a project",
     "url": "https://dci.dci-gitlab.cines.fr/webextranet/user_support/index.html",
-    "text": "Adastra's public login endpoint is `adastra.cines.fr`. CINES uses password authentication. Verify the SSH host key interactively before configuring Rookery. The login directory of a noninteractive session can differ from an interactive project directory. Use explicit project paths when staging data or selecting a working directory.",
+    "text": "The public SSH endpoint is `adastra.cines.fr`. Verify the SSH host key before\nconfiguring password authentication. Set the CINES login under `computer.user`\nand a private password file under `computer.passfile`. A local SSH alias can\nprovide the jump host. The remote login may start in your personal home. Use\nabsolute project paths for inputs, outputs, and the job working directory.\n\nUse `get_projects` for the base CINES project, then check allocation balances\nand expiry with `myproject --state <project>`. Slurm accounts with hardware\nsuffixes are derived by the site from that base project.",
     "id": 0
   },
   {
     "breadcrumb": "Adastra at CINES > Selecting compute nodes",
     "url": "https://dci.dci-gitlab.cines.fr/webextranet/user_support/index.html",
-    "text": "CINES routes jobs by node constraint and requested resources. Do not pass an explicit Slurm partition flag. Use `genoa` with `GENOA` for CPU work, `mi250` with `MI250` for AMD MI250X and `mi300` with `MI300` for AMD MI300A. Their shared partitions use the same constraint. MI300A exposes four Slurm GPUs per full node. MI250X exposes eight graphics compute dies per full node. Both shared GPU partitions need a per-node GPU request. Use `srun` to launch parallel steps and choose binding to match the job's rank and thread layout. Obtain the charge account before submitting.",
+    "text": "CINES routes jobs from the node constraint and resource request. Set the\nRookery alias in `attributes.queue_name` and let the facility emit the\nconstraint. Set `resources.gpus` per node and use `srun` for parallel steps.\n\n| Rookery alias | Constraint | CPU cores per node | Memory per node | Slurm GPU devices per node |\n| --- | --- | ---: | --- | ---: |\n| `genoa` | `GENOA` | 192 | 768 GiB DDR5 | 0 |\n| `mi250` | `MI250` | 64 | 256 GiB host RAM plus 512 GiB HBM2e | 8 |\n| `mi300` | `MI300` | 96 | 512 GiB CPU/GPU-shared HBM3 | 4 |\n\nAn MI250X card has two GCDs and Slurm allocates them as separate devices with\n64 GiB per GCD. Each MI300A combines 24 CPU cores and one GPU with 128 GiB of\nshared memory. The shared GPU aliases use the same constraints and require\nan explicit GPU count. For a dedicated node, request exclusive use.\n\nThe usual walltime ceiling is 24 hours, or 6 hours on HPDA. CINES assigns the\nQoS. Check availability before submission and request a walltime that fits\nthe workload.\n\n[Hardware and memory](https://dci.dci-gitlab.cines.fr/webextranet/architecture/index.html) · [Walltime and QoS](https://dci.dci-gitlab.cines.fr/webextranet/other/faq_and_known_issues.html)",
     "id": 1
   },
   {
-    "breadcrumb": "Adastra at CINES > Building for MI300A",
+    "breadcrumb": "Adastra at CINES > Monitoring jobs and finding output",
     "url": "https://dci.dci-gitlab.cines.fr/webextranet/user_support/index.html",
-    "text": "Load the supported Cray programming environment, the `craype-x86-genoa` host target and `craype-accel-amd-gfx942` GPU target. Use the site module list to match the ROCm and compiler versions. For GPU-aware MPI, use the matching Cray MPICH transport libraries and enable `MPICH_GPU_SUPPORT_ENABLED` when the application passes GPU buffers. Check the CINES guide before using managed memory.",
+    "text": "Check pending reasons with `get_job_status` and account for a short Slurm\naccounting delay before checking again. Slurm normally writes\n`slurm-<job_id>.out` in the job's working directory. Check terminal state,\nexit code, and output before treating a run as successful. For an\n`update_job` call, supply the field you intend to change, such as duration.\nChanging a queue alias requires submitting a job with the new constraint.",
     "id": 2
   },
   {
-    "breadcrumb": "Adastra at CINES > Storage and project accounting",
+    "breadcrumb": "Adastra at CINES > Project storage",
     "url": "https://dci.dci-gitlab.cines.fr/webextranet/user_support/index.html",
-    "text": "Use project WORK or SCRATCH for builds and job data. Confirm the full project paths and current quotas on the cluster. Slurm reports job status and accounting. CINES also documents `myproject` for project allocation balances. Module and queue availability can change, so query the live facility when preparing a run.",
+    "text": "Use project Work for data across jobs and Scratch for larger temporary runs\nor builds. Resolve the directory variables in your project session. CINES\ndocuments these standard limits.\n\n| Area | How to locate it | Space | Inodes | Usage |\n| --- | --- | ---: | ---: | --- |\n| Personal home | `$OWN_HOMEDIR` | 20 GiB | 30,000 | Small personal files |\n| Project home | `$HOMEDIR` | 100 GiB | 300,000 | Project home and small shared setup |\n| Project Work | `$WORKDIR` | 15 TiB | 250,000 | Data retained between jobs |\n| Project Scratch | `$SCRATCHDIR` | 20 TiB | 1,000,000 | Temporary runs and builds, eligible for purge after 30 days |\n| Project Store | `$STOREDIR` | 1.5 TiB | 9,000 | Archive bundles staged from a login node |\n\nCheck current space and inode usage with the site's quota commands before\nstarting a large build. Work and Scratch have no backups.\n\n[CINES storage and quotas](https://dci.dci-gitlab.cines.fr/webextranet/data_storage_and_transfers/index.html)",
     "id": 3
+  },
+  {
+    "breadcrumb": "Adastra at CINES > Building on Adastra",
+    "url": "https://dci.dci-gitlab.cines.fr/webextranet/user_support/index.html",
+    "text": "Load a supported Cray programming environment and choose the CPU and\naccelerator targets for the intended compute nodes. Use\n`craype-x86-trento` and `craype-accel-amd-gfx90a` for MI250X. Use\n`craype-x86-genoa` and `craype-accel-amd-gfx942` for MI300A. For AMD GPU\nbuilds, load a ROCm version compatible with the selected compiler and MPI.\nKeep each toolchain in its own build and install prefixes, and reload the\nsame modules at runtime.\n\nFor applications that pass GPU buffers to MPI, check that the link uses\nthe matching Cray MPICH GPU transport and set\n`MPICH_GPU_SUPPORT_ENABLED=1` at runtime. Run a small calculation under\nthe intended Slurm allocation to confirm device visibility and results.\n\n[Adastra software stack](https://dci.dci-gitlab.cines.fr/webextranet/software_stack/libraries/index.html)",
+    "id": 4
+  },
+  {
+    "breadcrumb": "Adastra at CINES > Building on Adastra > Example: native BigDFT",
+    "url": "https://dci.dci-gitlab.cines.fr/webextranet/user_support/index.html",
+    "text": "The RemoteComputer catalog records Genoa, MI250X and MI300A build and\nexecution profiles. Keep local module paths and project settings in\nprivate overrides. Source `bin/bigdftvars.sh` from the selected install\nprefix before launching the application. For oneMath on AMD, use a Unified\nRuntime HIP adapter and loader compatible with ROCm and the SYCL compiler.\nUse `sycl-ls` in the allocation to check that SYCL sees the GPU. Kokkos HIP\nuses the ROCm runtime directly.\n\n[Adastra BigDFT profiles](https://gitlab.com/l_sim/remote/computers/-/blob/main/computers/adastra.yaml) · [Build and launch guide](https://gitlab.com/l_sim/remote/computers/-/blob/main/docs/hpc_workflows.rst)",
+    "id": 5
   }
 ]

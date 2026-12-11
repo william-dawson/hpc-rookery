@@ -5,7 +5,7 @@ from pathlib import Path
 from facilities.registry import register_backend
 from hpc_agent_core import config
 from hpc_agent_core.compute.slurm import SlurmBackend
-from hpc_agent_core.models import JobSpec
+from hpc_agent_core.models import Job, JobSpec
 
 SLUG = "adastra"
 DESCRIPTION = "CINES Slurm system with AMD Genoa CPU, MI250X and MI300A GPU nodes."
@@ -30,13 +30,17 @@ FACILITY = config.register_facility(
     data_dir=Path(__file__).parent / "data",
     docs_cite_url="https://dci.dci-gitlab.cines.fr/webextranet/user_support/index.html",
     config_example={
-        "ssh": {"host": "adastra.cines.fr", "user": "<CINES login>"},
-        "computer": {"passfile": "<absolute path to your private password file>"},
+        "ssh": {"host": "adastra.cines.fr"},
+        "computer": {
+            "user": "<CINES login>",
+            "passfile": "<absolute path to your private password file>",
+        },
     },
     setup_help=(
         "CINES requires password authentication. Confirm an interactive SSH login "
-        "and the server host key first. Set computer.passfile to a private password "
-        "file and install sshpass locally. Job submissions require an account from "
+        "and the server host key first. Set computer.user to your CINES login, "
+        "set computer.passfile to a private password file, and install sshpass "
+        "locally. Job submissions require an account from "
         "get_projects, supplied in attributes.account or defaults.account."
     ),
 )
@@ -80,6 +84,16 @@ class AdastraBackend(SlurmBackend):
         overlapping_flags = {"partition", "gres", "gpus", "gpus-per-node"} & attrs.custom_attributes.keys()
         if overlapping_flags:
             raise ValueError("Use attributes.queue_name and resources.gpus instead of custom partition or GPU flags.")
+
+    def update(self, job_id: str, spec: JobSpec) -> Job:
+        attrs = spec.attributes
+        if "queue_name" in attrs.model_fields_set and attrs.queue_name:
+            raise ValueError(
+                "Adastra chooses the partition from the node constraint and resources "
+                "at submission. Omit attributes.queue_name to update this job, or "
+                "submit a new job to change the node type."
+            )
+        return super().update(job_id, spec)
 
     def _header(self, spec: JobSpec) -> list[str]:
         # CINES routes jobs from the node constraint and resource request.

@@ -61,7 +61,13 @@ like this, no extra logic needed around them.
 | `lazy` | cache hit if present, else live | iterating on later cells |
 | `replay` | cache only, zero SSH | sharing the finished notebook |
 
-_No facility-specific notes yet for this workflow — see `get_facility(facility="adastra")` and `search_docs(facility="adastra", query=...)` on the `hpc-docs` server for details._
+Record the node constraint, GPU count, CPU and GPU binding, module versions,
+application revision, and build and run inputs. Use user-supplied values for
+project accounts and absolute cluster paths. With the notebook, preserve the
+rendered job script, terminal exit status, and compact logs and results. The
+BigDFT machine catalog documents the native build and submission profiles.
+
+[Adastra profiles and build recipes](https://gitlab.com/l_sim/remote/computers/-/blob/main/computers/adastra.yaml)
 
 ## Where the notebook file goes
 
