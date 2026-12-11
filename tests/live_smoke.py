@@ -42,9 +42,6 @@ JOB_DEFAULTS = {
     # Irene: smallest ordinary CPU job. Account remains user-specific and
     # Bridge supplies mandatory filesystems from the Irene config default.
     "irene": {"queue_name": "rome", "duration": 300},
-    # cell2026 --job runs this Slurm job and a second GE GPU job below, so
-    # both scheduler paths and the local ID registry are exercised live.
-    "cell2026": {"queue_name": "beta", "duration": 300},
     # Crux: PBS; the debug queue exists for exactly this (1-4 nodes, up to
     # 2 h, one running job per user) and the account stays user-specific.
     "crux": {"queue_name": "debug", "duration": 600},
@@ -55,8 +52,6 @@ JOB_DEFAULTS = {
     # config rather than a default here.
     "roquo": {"queue_name": "roquo", "gpus": 1, "duration": 300},
 }
-
-CELL2026_GE_JOB = {"queue_name": "all.q", "duration": 300, "gpus": 1}
 
 #: --free: the facility's no-billing tier, for contributors who have an
 #: account but no points. Kept apart from JOB_DEFAULTS so `--job <slug>`
@@ -235,18 +230,7 @@ async def main(job_facility: str | None, account: str | None,
         slugs = await read_only_tier(hpc, docs_hpc)
         if job_facility:
             assert job_facility in slugs, f"{job_facility!r} is not registered (have {slugs})"
-            if job_facility == "cell2026":
-                await job_tier(
-                    hpc, job_facility, account,
-                    defaults_override=JOB_DEFAULTS["cell2026"],
-                    job_name="hub-smoke-slurm",
-                )
-                await job_tier(
-                    hpc, job_facility, account,
-                    defaults_override=CELL2026_GE_JOB,
-                    job_name="hub-smoke-ge",
-                )
-            elif free:
+            if free:
                 assert job_facility in FREE_TIER_JOBS, (
                     f"{job_facility!r} has no free tier in FREE_TIER_JOBS "
                     f"(have {sorted(FREE_TIER_JOBS)})")

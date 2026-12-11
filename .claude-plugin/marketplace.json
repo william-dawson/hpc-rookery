@@ -11,11 +11,6 @@
       "description": "Shared HPC MCP servers and facility discovery. Install only the facility skill packs you use."
     },
     {
-      "name": "hpc-cell2026",
-      "source": "./plugins/hpc-cell2026",
-      "description": "Facility-specific HPC workflow skills for cell2026 (Shinobu Lab). Install the hpc base plugin first for MCP tools."
-    },
-    {
       "name": "hpc-crux",
       "source": "./plugins/hpc-crux",
       "description": "Facility-specific HPC workflow skills for Crux (ALCF). Install the hpc base plugin first for MCP tools."
