@@ -1,6 +1,6 @@
 {
   "name": "hpc-octopus",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Facility-specific HPC workflow skills for Octopus (RIKEN R-CCS). Install the hpc base plugin first for MCP tools.",
   "author": {
     "name": "William Dawson",
