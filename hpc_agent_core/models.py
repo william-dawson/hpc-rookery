@@ -308,7 +308,8 @@ class JobSpec(BaseModel):
         description=(
             "Variables exported into the job as `export KEY='value'` lines, written before "
             "pre_launch and the command, so a pre_launch line can still override one. Use this "
-            "instead of chaining `export` inside executable."
+            "instead of chaining `export` inside executable. Values are literal: $HOME or "
+            "$PATH are not expanded, so put those exports in pre_launch."
         ),
     )
     inherit_environment: bool = Field(True, description="Inherit submission environment variables")
