@@ -264,6 +264,35 @@ def check_facility(slug: str) -> None:
         assert "#PBS -o '/home/u/out dir/job.out'" in spaced_script, spaced_script
         assert "#PBS -e '/home/u/out dir/job.err'" in spaced_script, spaced_script
 
+        # Home shorthands must work in both the cd line and the -o/-e
+        # directives, neither of which would expand a quoted "~" or "$HOME".
+        for home in ("~", "$HOME", "${HOME}"):
+            at_home = JobSpec(
+                executable="true", directory=f"{home}/run dir",
+                stdout_path=f"{home}/run dir/job.out",
+                stderr_path=f"{home}/run dir/job.err",
+                attributes={"queue_name": "debug-c",
+                            "account": "caller-project", "duration": 300},
+            )
+            rendered = backend.render_script(at_home)
+            assert """cd "$HOME"/'run dir'""" in rendered, rendered
+            assert "#PBS -o 'run dir/job.out'" in rendered, rendered
+            assert "#PBS -e 'run dir/job.err'" in rendered, rendered
+
+        # qstat -f wraps long values onto tab-indented lines, splitting
+        # mid-word. Invented record in that shape.
+        wrapped = backend._parse_blocks(
+            "Job Id: 123.opbs\n"
+            "    job_state = R\n"
+            "    Variable_List = PBS_O_HOME=/home/u,PBS_O_PATH=/usr/bin:/bi\n"
+            "\tn,PBS_O_WORKDIR=/work/gr\n"
+            "\toup/u/run,PBS_O_LANG=C\n"
+            "    queue = debug-c\n"
+        )
+        meta = backend._job(wrapped[0]).status.meta_data
+        assert meta["workdir"] == "/work/group/u/run", meta
+        assert meta["queue"] == "debug-c", meta
+
         finished_without_exit = backend._job({
             "Job_Id": "123.opbs", "job_state": "F",
         })

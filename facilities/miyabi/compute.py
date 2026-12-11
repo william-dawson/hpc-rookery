@@ -13,7 +13,7 @@ import shlex
 import time
 
 from hpc_agent_core.compute.base import SchedulerBackend, duration_to_hms, render_body
-from hpc_agent_core.middleware import run_command, write_remote_file
+from hpc_agent_core.middleware import norm_path, run_command, write_remote_file
 from hpc_agent_core.models import Job, JobSpec, JobState, JobStatus
 
 
@@ -212,27 +212,31 @@ class PBSBackend(SchedulerBackend):
         ]
         # Output paths are quoted: a path containing a space would otherwise
         # split into a second argument on the directive line, which PBS reads
-        # as another option rather than part of the filename.
-        if spec.stdout_path and spec.stderr_path:
-            lines.extend([f"#PBS -o {shlex.quote(spec.stdout_path)}",
-                          f"#PBS -e {shlex.quote(spec.stderr_path)}"])
-        elif spec.stderr_path:
-            lines.extend(["#PBS -j eo", f"#PBS -e {shlex.quote(spec.stderr_path)}"])
+        # as another option rather than part of the filename. Directives are
+        # not shell-evaluated, so home shorthands become paths relative to
+        # $HOME, which is where qsub runs.
+        stdout = shlex.quote(norm_path(spec.stdout_path)) if spec.stdout_path else None
+        stderr = shlex.quote(norm_path(spec.stderr_path)) if spec.stderr_path else None
+        if stdout and stderr:
+            lines.extend([f"#PBS -o {stdout}", f"#PBS -e {stderr}"])
+        elif stderr:
+            lines.extend(["#PBS -j eo", f"#PBS -e {stderr}"])
         else:
             lines.append("#PBS -j oe")
-            if spec.stdout_path:
-                lines.append(f"#PBS -o {shlex.quote(spec.stdout_path)}")
+            if stdout:
+                lines.append(f"#PBS -o {stdout}")
         return lines
 
     @staticmethod
     def _cd_line(directory: str | None) -> str:
         if directory is None:
             return 'cd "$PBS_O_WORKDIR"'
-        if directory == "~":
+        path = norm_path(directory)
+        if path == ".":
             return 'cd "$HOME"'
-        if directory.startswith("~/"):
-            return 'cd "$HOME"/' + shlex.quote(directory[2:])
-        return f"cd {shlex.quote(directory)}"
+        if path.startswith("/"):
+            return f"cd {shlex.quote(path)}"
+        return 'cd "$HOME"/' + shlex.quote(path)
 
     def render_script(self, spec: JobSpec) -> str:
         queue = spec.attributes.queue_name
@@ -261,17 +265,25 @@ class PBSBackend(SchedulerBackend):
     def _parse_blocks(text: str) -> list[dict[str, str]]:
         blocks: list[dict[str, str]] = []
         current: dict[str, str] | None = None
+        key = ""
         for line in text.splitlines():
+            # qstat -f wraps long values onto tab-indented lines, splitting
+            # mid-word, so rejoin them exactly. Without this PBS_O_WORKDIR,
+            # which sits late in Variable_List, is lost.
+            if current and key and line.startswith("\t"):
+                current[key] += line[1:]
+                continue
             if line.startswith("Job Id:"):
                 if current:
                     blocks.append(current)
                 current = {"Job_Id": line.split(":", 1)[1].strip()}
+                key = ""
             elif current and " = " in line:
                 key, value = line.strip().split(" = ", 1)
-                current[key] = value.strip()
+                current[key] = value.lstrip()
         if current:
             blocks.append(current)
-        return blocks
+        return [{k: v.strip() for k, v in block.items()} for block in blocks]
 
     @staticmethod
     def _pbs_workdir(variable_list: str) -> str:

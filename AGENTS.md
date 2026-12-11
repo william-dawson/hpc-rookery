@@ -224,16 +224,9 @@ HOME=$(mktemp -d) .venv/bin/python tests/notebook_client.py
 
 ### P2
 
-- **Miyabi loses `PBS_O_WORKDIR` to line wrapping.** `_parse_blocks`
-  (`facilities/miyabi/compute.py`) keeps only lines containing `" = "`, so
-  PBS's tab-indented continuation lines are silently dropped. `qstat -f`
-  wraps attribute values at ~80 columns, and `PBS_O_WORKDIR` sorts *after*
-  `PBS_O_PATH` inside `Variable_List`, so it falls past the first wrap and
-  `_pbs_workdir` returns `""`. Use `qstat -f -w`, or append continuation
-  lines to the previous key in `_parse_blocks`.
-  **Verified offline** (parsed value truncates mid-`PBS_O_LOGNAME`);
-  **not verified live** — the multiplexed master had expired, and
-  re-checking needs the user's one-time code.
+- ~~**Miyabi loses `PBS_O_WORKDIR` to line wrapping.**~~ **Fixed.**
+  `_parse_blocks` now rejoins `qstat -f`'s tab-indented continuation lines.
+  **Verified live** with a `debug-c` job.
 
 - **`live_smoke.py`'s new Miyabi workdir assertion may fail the `--job`
   tier.** `assert workdir.startswith("/")` runs after the job reaches a
