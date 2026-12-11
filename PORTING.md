@@ -187,6 +187,98 @@ later only conflicts on the lines above; re-run the block rather than
 resolving by hand. Never open an upstream PR from a branch that contains the
 repoint commit.
 
+### Keeping a private copy
+
+GitHub cannot make a fork of a public repository private, and commits pushed
+to a public fork can be reachable from other repositories in its network. For
+a cluster whose details must stay private, use an ordinary private repository
+instead:
+
+```bash
+gh repo create <owner>/hpc-rookery --private
+git clone https://github.com/william-dawson/hpc-rookery.git
+cd hpc-rookery
+git remote rename origin upstream
+git remote set-url --push upstream DISABLE   # fetch only
+git remote add origin https://github.com/<owner>/hpc-rookery.git
+git push -u origin main
+```
+
+Then add your facility and repoint as above. If nothing may be stored on
+GitHub at all, keep a local clone and register `hpc-mcp` from an editable
+install (see the README's manual installation).
+
+**Tell agents the copy is private.** An agent working here cannot tell which
+parts are meant to stay private. Add a section like this near the top of
+`AGENTS.md`, and commit it:
+
+```markdown
+## This checkout is a private copy
+
+This is `<owner>/hpc-rookery`, a private copy of the public
+`william-dawson/hpc-rookery`.
+
+- Only work on our private facilities lands here.
+- Never push anything from this checkout upstream.
+- Never name a private facility, or repeat its details, in a public pull
+  request, issue or comment.
+- Changes to shared code or public facilities start from a separate clone of
+  upstream, and reach this copy at the next sync.
+```
+
+**Contributing back.** Work from a separate clone of upstream (or of a public
+fork), never from the private copy: every branch there carries private
+commits.
+
+**Before you start**
+
+- **Keep the name `hpc-rookery`**, under your own account or organization.
+  With a name like `hpc-rookery-private`, the verification `git grep` above
+  matches the new name too and reports false positives.
+- **Set up Git credentials** (for example `gh auth setup-git`). The server is
+  fetched from your repository at launch and cannot answer a password prompt.
+- **Use it instead of upstream, not beside it.** Both marketplaces are named
+  `hpc-marketplace`, and Claude Code and Codex refuse the second one. Your
+  copy already contains every upstream facility.
+
+Tried against a private repository: Claude Code installs from it and connects
+to both servers. Codex, OpenCode, Pi and Hermes install from it, but a session
+that launches their servers has not been tried. VS Code has not been tried.
+
+**Updating from upstream**
+
+Merge upstream in, then **always repoint and regenerate**, even when Git
+reports no conflicts.
+
+```bash
+git switch main
+git fetch upstream
+git merge upstream/main   # merge, not rebase: your history is already pushed
+
+# Repoint any new upstream references (step 1 above), then:
+python scripts/render_facility_tables.py
+python scripts/render_skills.py
+python scripts/render_plugins.py
+python tests/conformance.py
+git status
+```
+
+If `git status` shows changes under your own facility's pack, upstream changed
+a shared template. Bump `version` in
+`plugins/hpc-<slug>/.codex-plugin/plugin.json` and run `render_plugins.py`
+again. Upstream only bumps its own packs, so without this your clients keep
+the old skill. Then commit and push.
+
+If the merge conflicts in a generated file, or in a file where your only
+change is the repository URL, take upstream's version with
+`git checkout --theirs <file>` and regenerate. Do not do that to a file you
+edited by hand.
+
+Server code is picked up on the next launch. Skills are cached by version, so
+update the plugins too, for example `claude plugin marketplace update
+hpc-marketplace` followed by `claude plugin update <plugin>@hpc-marketplace`,
+or `codex plugin marketplace upgrade`.
+
 ## 1. Learn the target machine before writing anything
 
 Answer these from the machine's real, official documentation (see §2 for
