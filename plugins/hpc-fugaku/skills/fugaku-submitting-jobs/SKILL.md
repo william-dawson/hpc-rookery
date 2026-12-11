@@ -173,6 +173,10 @@ tell the user and let them decide whether to spend points.
 - Set job environment variables through `spec.environment` (e.g.
   `{"OMP_NUM_THREADS": "8"}`), not `export ... &&` chains inside `executable`;
   shell setup such as `module load` goes in `pre_launch`.
+- A job that requests no GPUs has them hidden (`CUDA_VISIBLE_DEVICES=''`),
+  except on queues the notes above name as GPU-first or where they say the GPU
+  comes with the queue or resource type. To change that for one job, set
+  `CUDA_VISIBLE_DEVICES` in `spec.environment`; it always wins.
 - Don't guess facility-specific details not covered by the notes above —
   use `search_docs(facility="fugaku", query=...)` on the `hpc-docs`
   server. It searches a bundled guide, not a live site — never invent a URL

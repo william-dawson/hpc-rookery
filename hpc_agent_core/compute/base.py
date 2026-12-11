@@ -43,12 +43,25 @@ def render_body(spec: JobSpec, gpu_requested: bool, gpu_vendor_flag: str = "--nv
     launcher prefix, and post_launch. Starts with a blank line to separate
     from the header.
 
+    gpu_requested means "the job should see GPUs" (the name is kept because
+    facilities pass it by keyword): GPUs were requested, or the queue is
+    GPU-first, or the job owns the node. Backends pass
+    self.gpus_visible(spec). When it is false and gpu_vendor_flag is "--nv",
+    the body starts with export CUDA_VISIBLE_DEVICES='' so CUDA code on a
+    node without device isolation does not grab GPU 0; a caller-set
+    CUDA_VISIBLE_DEVICES in spec.environment always wins.
+
     gpu_vendor_flag is the Singularity container GPU flag to add when a
     container job requests GPUs (e.g. "--nv" for NVIDIA, "--rocm" for AMD).
     Pass "" to add no vendor flag (e.g. a machine where GPUs aren't
     container-managed).
     """
     lines: list[str] = [""]  # blank line after headers
+
+    # Only NVIDIA: ROCm documents no meaning for an empty value, and "" means
+    # no GPUs are container-managed on this machine.
+    if not gpu_requested and gpu_vendor_flag == "--nv" and "CUDA_VISIBLE_DEVICES" not in spec.environment:
+        lines.append("export CUDA_VISIBLE_DEVICES=''")
 
     for key, value in spec.environment.items():
         lines.append(f"export {key}={shlex.quote(value)}")
@@ -130,6 +143,32 @@ class SchedulerBackend(ABC):
     def validate_spec(self, spec: JobSpec) -> None:
         """Raise ValueError if spec violates a constraint this facility
         knows about. Called after apply_defaults(). No-op by default."""
+
+    def queue_is_gpu_first(self, queue_name: str | None) -> bool:
+        """True if this queue implies GPUs (the GPU comes with the partition).
+
+        A GPU-first queue keeps GPUs visible to a job that requests none.
+        Default False: queues are CPU-first, so a job that requests no GPU
+        sees none. Override for a facility whose GPU partitions take no GPU
+        request.
+        """
+        return False
+
+    def gpus_visible(self, spec: JobSpec) -> bool:
+        """Whether the job should see GPUs; pass it to render_body as
+        gpu_requested.
+
+        True when GPUs are requested, the queue is GPU-first, or the job is
+        exclusive (it owns the node, so there is no neighbour whose GPU it
+        could take).
+        """
+        res = spec.resources
+        return bool(
+            res.gpus
+            or res.gpu_cores_per_process
+            or self.queue_is_gpu_first(spec.attributes.queue_name)
+            or res.exclusive_node_use
+        )
 
     def check_scheduler(self) -> bool:
         """Verify this facility's scheduler is reachable, printing a

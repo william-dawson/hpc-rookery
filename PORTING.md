@@ -221,8 +221,17 @@ assumptions *before* writing a line of port code, not after.
 - **Grid Engine specifics** (if applicable): is there one real queue with
   node selection done via a host pin (`-l hostname=<host>`) because naming
   a host directly as a queue is rejected? What parallel environment(s)
-  (`-pe`) exist? Does `$SGE_HGR_gpu` (or equivalent) need translating to
-  `CUDA_VISIBLE_DEVICES` yourself, or is GPU isolation automatic?
+  (`-pe`) exist?
+- **GPU isolation and GPU-first queues** (every scheduler):
+  - If a job requests no GPUs, does it still see the node's GPUs? (Slurm
+    `ConstrainDevices` in `cgroup.conf`, Grid Engine RSMAP without cgroups,
+    a PBS cgroup hook; or probe with a no-GPU job that runs `nvidia-smi -L`.)
+    On Grid Engine: does `$SGE_HGR_gpu` (or equivalent) need translating to
+    `CUDA_VISIBLE_DEVICES` yourself, or is isolation automatic?
+  - For each queue: CPU-first (most jobs need no GPU) or GPU-first (the
+    partition implies the GPU)? Record GPU-first queues in `facility.py`
+    (`gpu_first_prefixes` or `queue_is_gpu_first`, see §6) and in
+    `skill_notes/submitting-jobs.md`.
 - **Storage**: tiers (home/group/scratch), paths, quotas, which are
   node-local vs shared, auto-purge policies. Two questions that are easy
   to miss: *where must a job run from* — is executing out of the home
@@ -491,6 +500,7 @@ most real machines:
 | `check_scheduler()` | prints "no check defined" and passes | **Almost always.** This is how `hpc-doctor` proves your scheduler is reachable. `SlurmBackend` probes `sinfo --version`; PJM has no version flag on anything, so Fugaku checks its commands are on `PATH` via `doctor.check_commands_on_path()`. Getting this wrong is not cosmetic — a hardcoded Slurm probe once reported "slurm" as *Fugaku's* scheduler, because its login node happens to have Slurm installed for unrelated work. |
 | `apply_defaults(spec)` | no-op | Your facility has defaults worth filling into a partial spec — one obvious partition, or a mandatory setting from the **user's** config (see below). Mutates `spec` in place; raising `ValueError` is legitimate when a required field can't be resolved. |
 | `validate_spec(spec)` | no-op | The scheduler would reject something confusingly and you can catch it first — an allowed GPU-count list, a field your scheduler simply lacks, a value known to fail late (Fugaku rejects a comma-separated storage volume that `pjsub` accepts and the gate check kills minutes later). |
+| `queue_is_gpu_first(queue_name)` | `False` (CPU-first) | A partition's GPUs come with it and a job requests none (`gpus=0`). CPU-first is the default: a job with no GPU request renders `export CUDA_VISIBLE_DEVICES=''` when the vendor flag is `--nv`, so CUDA code on a node without device isolation can't grab GPU 0. A caller's own `CUDA_VISIBLE_DEVICES` in `spec.environment` always wins. `SlurmBackend` takes the same decision as a constructor setting, `gpu_first_prefixes={"qc-gh200"}` (prefix match; `{""}` means every queue; independent of `no_gpu_flag_prefixes`). A backend that calls `render_body` itself should pass `self.gpus_visible(spec)` as `gpu_requested`. |
 
 **Optional** — the default raises a clear "this facility does not support
 X" through `SchedulerBackend._unsupported()`, which is the right answer when
@@ -649,7 +659,8 @@ falls back to a generic "see get_facility/search_docs" stub so a facility
 isn't blocked from onboarding before every workflow has real notes), but a
 port with genuinely empty `skill_notes/` for `submitting-jobs` is an
 unfinished port, not a complete one — that file is normally the single most
-valuable thing your PR contributes.
+valuable thing your PR contributes. The `submitting-jobs` notes must state
+which queues are GPU-first and whether GPU isolation is enforced.
 
 #### Placeholder tokens
 
