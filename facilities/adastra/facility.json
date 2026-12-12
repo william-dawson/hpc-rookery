@@ -3,5 +3,5 @@
   "display_name": "Adastra (CINES)",
   "description": "CINES Slurm system with AMD Genoa CPU, MI250X and MI300A GPU nodes.",
   "scheduler": "slurm",
-  "live_validated": false
+  "live_validated": true
 }
