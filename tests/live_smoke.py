@@ -23,6 +23,8 @@ from hpc_agent_core.client import connect, dev_params
 #: still be job-tested by passing --partition/--account explicitly; this just
 #: holds a known-good, deliberately tiny default per facility.
 JOB_DEFAULTS = {
+    # Adastra: one MI250X GCD on the shared queue. Supply a base CINES project.
+    "adastra": {"queue_name": "mi250-shared", "gpus": 1, "duration": 300},
     "rikyu": {"queue_name": "gpu", "gpus": 1},
     "hokusai": {"queue_name": "mpc"},
     "rccs-cloud": {"queue_name": "genoa"},

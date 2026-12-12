@@ -49,6 +49,7 @@ completed an end-to-end check against the current live system.
 
 | slug | facility | scheduler | description |
 |---|---|---|---|
+| `adastra` | Adastra (CINES) | slurm | CINES Slurm system with AMD Genoa CPU, MI250X and MI300A GPU nodes. |
 | `irene` | Irene (CEA TGCC) | bridge | CEA TGCC CPU-first system with AMD Rome, large-memory, and NVIDIA GPU partitions, accessed through the Bridge #MSUB/ccc_* scheduler interface. |
 | `tsubame` | TSUBAME4.0 (Science Tokyo) | gridengine | Science Tokyo's GPU-first H100 system, scheduled by Altair Grid Engine using fixed resource-type slices and TSUBAME group points. |
 <!-- FACILITY_TABLE:END -->

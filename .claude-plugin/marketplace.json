@@ -11,6 +11,11 @@
       "description": "Shared HPC MCP servers and facility discovery. Install only the facility skill packs you use."
     },
     {
+      "name": "hpc-adastra",
+      "source": "./plugins/hpc-adastra",
+      "description": "Facility-specific HPC workflow skills for Adastra (CINES). Install the hpc base plugin first for MCP tools."
+    },
+    {
       "name": "hpc-crux",
       "source": "./plugins/hpc-crux",
       "description": "Facility-specific HPC workflow skills for Crux (ALCF). Install the hpc base plugin first for MCP tools."

@@ -1,0 +1,27 @@
+{
+  "cluster": "Adastra",
+  "operator": "CINES",
+  "scheduler": "Slurm",
+  "partitions": [
+    {
+      "name": "genoa", "constraint": "GENOA", "role": "CPU",
+      "cores_per_node": 192, "host_memory_gib": 768
+    },
+    {
+      "name": "mi250", "constraint": "MI250", "gpu_architecture": "gfx90a",
+      "cores_per_node": 64, "slurm_gpus_per_node": 8,
+      "host_memory_gib": 256, "gpu_memory_gib_per_node": 512
+    },
+    {
+      "name": "mi300", "constraint": "MI300", "gpu_architecture": "gfx942",
+      "cores_per_node": 96, "slurm_gpus_per_node": 4,
+      "shared_cpu_gpu_memory_gib_per_node": 512
+    },
+    {
+      "name": "hpda", "constraint": "HPDA", "role": "Data analysis",
+      "gpu_type": "NVIDIA L40", "slurm_gpus_per_node": 2
+    }
+  ],
+  "walltime_limits_hours": {"standard": 24, "hpda": 6},
+  "documentation": "https://dci.dci-gitlab.cines.fr/webextranet/index.html"
+}
