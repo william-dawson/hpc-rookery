@@ -1016,8 +1016,8 @@ def check_facility(slug: str) -> None:
         spaced.stdout_path = "results/run dir/job.out"
         spaced.stderr_path = "results/run dir/job.err"
         spaced_script = backend.render_script(spaced)
-        assert "#PBS -o '../results/run dir/job.out'" in spaced_script, spaced_script
-        assert "#PBS -e '../results/run dir/job.err'" in spaced_script, spaced_script
+        assert "#PBS -o '../../results/run dir/job.out'" in spaced_script, spaced_script
+        assert "#PBS -e '../../results/run dir/job.err'" in spaced_script, spaced_script
         absolute = spec_with()
         absolute.stdout_path = "/eagle/projects/Catalyst/logs/job.out"
         assert ("#PBS -o /eagle/projects/Catalyst/logs/job.out"
