@@ -51,6 +51,7 @@ completed an end-to-end check against the current live system.
 | slug | facility | scheduler | description |
 |---|---|---|---|
 | `irene` | Irene (CEA TGCC) | bridge | CEA TGCC CPU-first system with AMD Rome, large-memory, and NVIDIA GPU partitions, accessed through the Bridge #MSUB/ccc_* scheduler interface. |
+| `summer` | Summer (CEA) | torque | CEA intranet CPU cluster scheduled by TORQUE (qsub -l nodes=N:ppn=M), reached over SSH through the CEA VPN. |
 | `tsubame` | TSUBAME4.0 (Science Tokyo) | gridengine | Science Tokyo's GPU-first H100 system, scheduled by Altair Grid Engine using fixed resource-type slices and TSUBAME group points. |
 <!-- FACILITY_TABLE:END -->
 

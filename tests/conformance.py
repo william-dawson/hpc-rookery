@@ -1589,6 +1589,246 @@ def check_facility(slug: str) -> None:
         assert RoquoBackend._duration_seconds("2-12:30") == 217800
         assert RoquoBackend._duration_seconds("bogus") is None
 
+    def summer_torque_shape_parsers_and_limits_are_enforced():
+        """Keep the offline Summer TORQUE port honest until it runs live.
+
+        Every qsub/qstat/pbsnodes fixture here is synthetic: invented rows
+        in TORQUE's documented text layouts (tab-indented continuation lines
+        included), not output captured on Summer. Replace them with captured
+        output once the live checks have run.
+        """
+        if slug != "summer":
+            return
+        from facilities.summer import compute as torque
+
+        def spec(resources=None, name="torque-shape", **attrs):
+            attrs.setdefault("queue_name", "standard")
+            return JobSpec.model_validate({
+                "name": name, "executable": "mpirun",
+                "arguments": ["-np", "2", "./bigdft", "input with spaces"],
+                "resources": resources or {"node_count": 1, "processes_per_node": 4},
+                "attributes": attrs,
+            })
+
+        # The verified smoke shape: four slots reserved, two ranks launched.
+        smoke = spec({"node_count": 1, "processes_per_node": 2}, duration=600,
+                     custom_attributes={"ppn": "4"})
+        script = backend.render_script(smoke)
+        assert script.startswith("#!/bin/bash -l\n")
+        assert "#PBS -q standard" in script
+        assert "#PBS -l nodes=1:ppn=4" in script
+        assert "#PBS -l walltime=00:10:00" in script
+        assert "#PBS -j oe" in script
+        assert "#PBS -A" not in script and "pmem" not in script
+        assert 'cd "${PBS_O_WORKDIR:?}"' in script
+        assert "mpirun -np 2 ./bigdft 'input with spaces'" in script
+
+        # ppn covers ranks x OpenMP threads per node; memory per node is
+        # split over those slots into pmem; account and outputs render.
+        hybrid = spec({"node_count": 2, "processes_per_node": 2,
+                       "cpu_cores_per_process": 4, "memory": 8 * 1024**3},
+                      duration="1-02:03:04", account="cea-test")
+        hybrid.stdout_path = "~/runs/h2.out"
+        hybrid.stderr_path = "/abs/h2.err"
+        hybrid.directory = "$HOME/runs"
+        script = backend.render_script(hybrid)
+        assert "#PBS -l nodes=2:ppn=8" in script
+        assert "#PBS -l walltime=26:03:04" in script
+        assert "#PBS -l pmem=1024mb" in script
+        assert "#PBS -A cea-test" in script
+        # qsub runs in ~/agent/jobs, so a home-relative path climbs back.
+        assert "#PBS -o ../../runs/h2.out" in script
+        assert "#PBS -e /abs/h2.err" in script
+        assert "#PBS -j" not in script
+        assert "cd \"$HOME\"/runs" in script
+        explicit_pmem = spec(custom_attributes={"pmem": "2gb"})
+        assert "#PBS -l pmem=2gb" in backend.render_script(explicit_pmem)
+        total = spec({"node_count": 2, "process_count": 8})
+        assert "#PBS -l nodes=2:ppn=4" in backend.render_script(total)
+
+        invalid = [
+            spec({"node_count": 1, "processes_per_node": 1}),           # < 4 slots
+            spec(custom_attributes={"ppn": "2"}),                        # below need
+            spec(custom_attributes={"ppn": "four"}),
+            spec(custom_attributes={"pmem": "2gb -l nodes=9"}),
+            spec(custom_attributes={"filesystems": "work"}),
+            spec({"node_count": 1, "processes_per_node": 4, "gpus": 1}),
+            spec({"node_count": 1, "processes_per_node": 4, "exclusive_node_use": True}),
+            spec({"node_count": 2, "process_count": 5}),
+            spec(queue_name="standard -l nodes=99"),
+            spec(account="cea test"),
+            spec(reservation_id="resv1"),
+            spec(queue_name=""),
+        ]
+        for bad in invalid:
+            try:
+                backend.validate_spec(bad)
+            except ValueError:
+                continue
+            raise AssertionError(f"Summer accepted an invalid spec: {bad}")
+        # Unconfirmed queue names pass when they are a single safe token.
+        backend.validate_spec(spec(queue_name="short"))
+
+        assert torque.parse_qsub_job_id("4242.summer-srv.example\n") == "4242.summer-srv.example"
+        assert torque.parse_qsub_job_id("4243[].summer-srv") == "4243[].summer-srv"
+        try:
+            torque.parse_qsub_job_id("qsub: submit error (Bad UID for job execution)")
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("an error line was read as a TORQUE job id")
+
+        qstat_f = (
+            "Job Id: 4242.summer-srv.example\n"
+            "    Job_Name = torque-shape\n"
+            "    Job_Owner = someone@summer-login.example\n"
+            "    resources_used.walltime = 00:00:41\n"
+            "    job_state = C\n"
+            "    queue = standard\n"
+            "    exec_host = node017/0+node017/1+node017/2+node017/3\n"
+            "    Output_Path = summer-login.example:/home/someone/agent/jobs/torque-sh\n"
+            "\tape.o4242\n"
+            "    Variable_List = PBS_O_QUEUE=standard,PBS_O_HOME=/home/someone,\n"
+            "\tPBS_O_LOGNAME=someone,PBS_O_WORKDIR=/home/someone/agent/jobs,PBS_O_HO\n"
+            "\tST=summer-login.example\n"
+            "    exit_status = 0\n"
+            "\n"
+            "Job Id: 4243.summer-srv.example\n"
+            "    Job_Name = other\n"
+            "    job_state = C\n"
+            "    queue = standard\n"
+            "    exit_status = -11\n"
+            "\n"
+            "Job Id: 4244.summer-srv.example\n"
+            "    job_state = C\n"
+            "    exit_status = 271\n"
+            "\n"
+            "Job Id: 4245.summer-srv.example\n"
+            "    job_state = R\n"
+            "    queue = standard\n"
+        )
+        blocks = torque.parse_qstat_f(qstat_f)
+        assert [b["Job_Id"] for b in blocks] == [
+            "4242.summer-srv.example", "4243.summer-srv.example",
+            "4244.summer-srv.example", "4245.summer-srv.example"]
+        done = torque.job_from_fields(blocks[0])
+        assert done.status.state.value == "completed", done
+        assert done.status.exit_code == 0
+        meta = done.status.meta_data
+        assert meta["workdir"] == "/home/someone/agent/jobs", meta
+        assert meta["output_path"] == "/home/someone/agent/jobs/torque-shape.o4242", meta
+        assert meta["scheduler"] == "torque"
+        walltime = torque.job_from_fields(blocks[1]).status
+        assert walltime.state.value == "failed" and "walltime" in walltime.message
+        signalled = torque.job_from_fields(blocks[2]).status
+        assert signalled.state.value == "failed" and "signal 15" in signalled.message
+        assert torque.job_from_fields(blocks[3]).status.state.value == "active"
+        no_exit = torque.job_from_fields({"Job_Id": "1", "job_state": "C"}).status
+        assert no_exit.state.value == "completed" and "without an exit status" in no_exit.message
+
+        with patch("facilities.summer.compute.run_command",
+                   return_value=qstat_f.split("\n\n")[0]) as ran:
+            job = backend.get_statuses(["4242"])[0]
+        assert ran.call_args.args == ("summer", "qstat -f 4242")
+        assert job.id == "4242.summer-srv.example" and job.status.exit_code == 0
+
+        # Gone from qstat after keep_completed: the default output file in
+        # the jobs directory proves it finished, without an exit status.
+        with patch("facilities.summer.compute.run_command", side_effect=[
+                RuntimeError("qstat: Unknown Job Id Error 4250.summer-srv.example"),
+                "/home/someone/agent/jobs/torque-shape.o4250\n"]):
+            gone = backend.get_statuses(["4250.summer-srv.example"])[0].status
+        assert gone.state.value == "completed" and gone.exit_code is None
+        assert "exit status" in gone.message
+        assert gone.meta_data["workdir"] == "/home/someone/agent/jobs"
+        with patch("facilities.summer.compute.run_command", side_effect=[
+                RuntimeError("qstat: Unknown Job Id Error 4251.summer-srv.example"), ""]):
+            lost = backend.get_statuses(["4251.summer-srv.example"])[0].status
+        assert lost.state.value == "unknown" and "keep_completed" in lost.message
+
+        with patch("facilities.summer.compute.run_command", side_effect=[
+                "4242.summer-srv.example\n4245.summer-srv.example\n", qstat_f]) as ran:
+            recent = backend.get_recent_statuses()
+        assert ran.call_args_list[0].args == ("summer", 'qselect -u "$USER"')
+        assert ran.call_args_list[1].args == (
+            "summer", "qstat -f 4242.summer-srv.example 4245.summer-srv.example")
+        assert len(recent) == 4
+
+        with patch("facilities.summer.compute.run_command",
+                   return_value="4260.summer-srv.example\n") as ran, \
+                patch("facilities.summer.compute.write_remote_file",
+                      return_value="agent/jobs/torque-shape.pbs") as write:
+            submitted = backend.submit(smoke)
+        assert submitted == {"job_id": "4260.summer-srv.example",
+                             "script_path": "agent/jobs/torque-shape.pbs"}
+        assert write.call_args.args[0] == "summer"
+        assert ran.call_args.args == ("summer", (
+            "chmod 600 agent/jobs/torque-shape.pbs && "
+            'cd "$(dirname agent/jobs/torque-shape.pbs)" && '
+            "qsub agent/jobs/torque-shape.pbs"))
+
+        with patch("facilities.summer.compute.run_command") as ran:
+            cancelled = backend.cancel("4260")
+        assert ran.call_args.args == ("summer", "qdel 4260")
+        assert cancelled.status.state.value == "canceled"
+
+        update = JobSpec(executable="true",
+                         attributes={"duration": 900, "queue_name": "short"})
+        with patch("facilities.summer.compute.run_command") as ran, \
+                patch.object(backend, "get_statuses",
+                             return_value=[Job(id="4260", status={"state": "queued"})]):
+            backend.update("4260", update)
+        assert [c.args for c in ran.call_args_list] == [
+            ("summer", "qalter -l walltime=00:15:00 4260"),
+            ("summer", "qmove short 4260")]
+        try:
+            backend.update("4260", JobSpec(executable="true", resources={"node_count": 2}))
+        except ValueError as exc:
+            assert "Nothing updatable" in str(exc)
+        else:
+            raise AssertionError("Summer accepted an update it cannot apply")
+
+        qstat_qf = (
+            "Queue: standard\n"
+            "    queue_type = Execution\n"
+            "    total_jobs = 12\n"
+            "    state_count = Transit:0 Queued:3 Held:1 Waiting:0 Running:8 Exiting:0 Complete:0\n"
+            "    resources_max.walltime = 72:00:00\n"
+            "    resources_min.ncpus = 4\n"
+            "    resources_default.walltime = 01:00:00\n"
+            "    enabled = True\n"
+            "    started = True\n"
+            "\n"
+            "Queue: route\n"
+            "    queue_type = Route\n"
+            "    state_count = Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Complete:0\n"
+            "    enabled = True\n"
+            "    started = True\n"
+        )
+        with patch("facilities.summer.compute.run_command", return_value=qstat_qf) as ran:
+            rows = backend.get_live_resources()
+        assert ran.call_args.args == ("summer", "qstat -Qf")
+        standard = rows[0]
+        assert standard["partition"] == "standard" and standard["queue_type"] == "Execution"
+        assert (standard["queued_jobs"], standard["running_jobs"],
+                standard["held_jobs"], standard["total_jobs"]) == (3, 8, 1, 12)
+        assert standard["limits"]["resources_max.walltime"] == "72:00:00"
+        assert rows[1]["total_jobs"] == 0
+        with patch("facilities.summer.compute.run_command", return_value=""):
+            try:
+                backend.get_live_resources()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("empty qstat -Qf output was read as no queues")
+
+        with patch("facilities.summer.compute.run_command",
+                   return_value="node003              offline\nnode011              down  disk check failed\n"):
+            drained = backend.get_drained_nodes()
+        assert drained == [
+            {"nodes": "node003", "state": "offline", "reason": ""},
+            {"nodes": "node011", "state": "down", "reason": "disk check failed"}]
+
     print(f"\n=== {slug} ({fac.display_name}) ===")
     check("registration is complete", registration_is_complete)
     check("facts JSON loads", facts_load)
@@ -1626,6 +1866,9 @@ def check_facility(slug: str) -> None:
     if slug == "crux":
         check("ALCF PBS shape, limits, parsers, and sbank accounting are enforced",
               crux_pbs_shape_and_limits_are_enforced)
+    if slug == "summer":
+        check("TORQUE shape, parsers, and the standard-queue minimum are enforced",
+              summer_torque_shape_parsers_and_limits_are_enforced)
 
 
 # --- repo-wide checks ----------------------------------------------------

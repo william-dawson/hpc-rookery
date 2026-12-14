@@ -1,0 +1,7 @@
+{
+  "slug": "summer",
+  "display_name": "Summer (CEA)",
+  "description": "CEA intranet CPU cluster scheduled by TORQUE (qsub -l nodes=N:ppn=M), reached over SSH through the CEA VPN.",
+  "scheduler": "torque",
+  "live_validated": false
+}
