@@ -1,0 +1,47 @@
+{
+  "cluster": "Summer",
+  "operator": "CEA",
+  "network": "CEA intranet; connect the CEA VPN first",
+  "login_host": "summer.intra.cea.fr",
+  "scheduler": "TORQUE",
+  "operating_system": "Scientific Linux 7.9 (login node)",
+  "live_validation": {
+    "rookery_port": "not yet run against the live machine",
+    "outside_rookery": "a direct TORQUE job reserved four slots in the standard queue and ran a two-rank BigDFT H2 calculation (BigDFT RemoteComputer catalog, December 2026)",
+    "pending": [
+      "hpc-doctor summer",
+      "tests/live_smoke.py read-only tier",
+      "tests/live_smoke.py --job summer",
+      "qstat -f and qstat -Qf output parsed by this backend",
+      "multi-node rank and OpenMP placement under TORQUE"
+    ]
+  },
+  "queues": {
+    "standard": {
+      "verified": true,
+      "min_slots_per_job": 4,
+      "walltime_max": "UNCONFIRMED: read resources_max.walltime from get_resources"
+    },
+    "note": "Only standard has been used. Other queue names and every limit come from qstat -Qf (get_resources)."
+  },
+  "nodes": {
+    "cores_per_node": "UNCONFIRMED: an older catalog notebook assumed 16; check np in pbsnodes -a",
+    "memory_per_node": "UNCONFIRMED",
+    "gpus": "none known"
+  },
+  "resource_request": {
+    "nodes_and_slots": "-l nodes=<N>:ppn=<slots per node>; slots cover ranks x OpenMP threads",
+    "walltime": "-l walltime=HH:MM:SS",
+    "memory": "-l pmem=<size> per process (the catalog template always sets it; whether the site requires it is unconfirmed)"
+  },
+  "software": {
+    "module_preload": "module purge",
+    "verified_modules": ["gcc/9.3.0", "impi/20", "mkl/20", "python/3.12"],
+    "mpi_launcher": "mpirun (Intel MPI 2020)",
+    "system_cmake": "2.8.12.2 (too old for current builds)"
+  },
+  "storage": {
+    "home": "UNCONFIRMED: path, quota and backup policy",
+    "scratch": "UNCONFIRMED: path, quota and purge policy"
+  }
+}

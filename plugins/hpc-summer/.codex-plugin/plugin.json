@@ -1,0 +1,30 @@
+{
+  "name": "hpc-summer",
+  "version": "0.1.0",
+  "description": "Facility-specific HPC workflow skills for Summer (CEA). Install the hpc base plugin first for MCP tools.",
+  "author": {
+    "name": "William Dawson",
+    "email": "william.dawson@riken.jp"
+  },
+  "repository": "https://github.com/william-dawson/hpc-rookery",
+  "keywords": [
+    "hpc",
+    "summer",
+    "torque"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "HPC \u2014 Summer (CEA)",
+    "shortDescription": "Workflow skills for Summer (CEA).",
+    "longDescription": "Adds only the configuration, reference, submission, monitoring, demo, and reproducibility skills for Summer (CEA). Requires the hpc base plugin for its MCP servers.",
+    "developerName": "William Dawson",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive"
+    ],
+    "defaultPrompt": [
+      "Show me how to configure access to Summer (CEA).",
+      "Help me submit a job on Summer (CEA)."
+    ]
+  }
+}
