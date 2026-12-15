@@ -346,7 +346,7 @@ class PJMBackend(SchedulerBackend):
         launcher = spec.launcher or (f"mpiexec -n {tasks}" if tasks > 1 else None)
         effective_spec = spec if launcher == spec.launcher else spec.model_copy(update={"launcher": launcher})
 
-        return "\n".join(header_lines) + render_body(effective_spec, gpu_requested=False)
+        return "\n".join(header_lines) + render_body(effective_spec, gpu_requested=False, gpu_vendor_flag="")
 
     def submit(self, spec: JobSpec) -> dict:
         """Write the rendered script on Fugaku and submit it with pjsub.

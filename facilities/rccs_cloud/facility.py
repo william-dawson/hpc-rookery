@@ -75,8 +75,7 @@ class CloudSlurmBackend(SlurmBackend):
     """
 
     def render_script(self, spec) -> str:
-        res = spec.resources
-        gpu_requested = bool(res.gpus or res.gpu_cores_per_process)
+        gpu_requested = self.gpus_visible(spec)
         vendor_flag = self._resolve_gpu_vendor_flag(spec.attributes.queue_name)
         header = "\n".join(self._header(spec))
         # render_body starts with a blank line, so this reads as:
@@ -92,6 +91,9 @@ BACKEND = CloudSlurmBackend(
     gpu_request_style="gpus_total",
     nodes_always_explicit=True,
     no_gpu_flag_prefixes=frozenset({"qc-gh200", "ng-dgx-m"}),
+    # Same partitions: the GPU comes with the node, so it must stay visible
+    # to a job that (correctly) requests none.
+    gpu_first_prefixes={"qc-gh200", "ng-dgx-m"},
     # jobs_dir defaults to "agent/jobs" -> ~/agent/jobs on the cluster, per
     # the "bias agent files into one visible directory" invariant.
 )

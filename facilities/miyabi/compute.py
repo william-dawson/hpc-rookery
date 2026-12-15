@@ -238,12 +238,14 @@ class PBSBackend(SchedulerBackend):
             return f"cd {shlex.quote(path)}"
         return 'cd "$HOME"/' + shlex.quote(path)
 
+    def queue_is_gpu_first(self, queue_name: str | None) -> bool:
+        return self._is_gpu_queue(queue_name or "")
+
     def render_script(self, spec: JobSpec) -> str:
-        queue = spec.attributes.queue_name
         lines = self._header(spec) + ["", self._cd_line(spec.directory)]
         return "\n".join(lines) + "\n" + render_body(
             spec,
-            gpu_requested=self._is_gpu_queue(queue),
+            gpu_requested=self.gpus_visible(spec),
             gpu_vendor_flag="--nv",
         )
 
