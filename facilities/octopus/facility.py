@@ -38,8 +38,6 @@ FACILITY = config.register_facility(
                 "(up to 3 nodes).",
     default_host="octopus",
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",
-    embed_model="bge-m3:567m",
     docs_cite_url="",
     config_example={"ssh": {"host": "octopus"}},
     setup_help=(

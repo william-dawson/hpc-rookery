@@ -23,8 +23,6 @@ FACILITY = config.register_facility(
                 "directives and ccc_* commands.",
     default_host="irene",
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="",
-    embed_model="",
     docs_cite_url="",
     config_example={
         "ssh": {"host": "irene"},

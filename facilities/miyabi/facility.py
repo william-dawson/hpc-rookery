@@ -33,9 +33,6 @@ FACILITY = config.register_facility(
                 "or locally on a login node.",
     default_host="miyabi-g",
     data_dir=Path(__file__).parent / "data",
-    # No embedding endpoint is registered here; users set their own.
-    embed_base_url="",
-    embed_model="",
     docs_cite_url="",
     config_example={
         "ssh": {"host": "miyabi-g"},

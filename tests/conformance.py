@@ -2811,6 +2811,19 @@ def check_repo() -> None:
           tool_schemas_have_no_local_ref_indirection)
 
 
+@contextlib.contextmanager
+def _registered_endpoint(slug, url="https://lab.example/v1", model="lab-model"):
+    """`slug` registered as a fork with a lab-wide embedding server would."""
+    old = config.get_facility(slug)
+    with patch.dict(config._REGISTRY):
+        del config._REGISTRY[slug]
+        config.register_facility(
+            slug=slug, display_name=old.display_name, description=old.description,
+            default_host=old.default_host, data_dir=old.data_dir,
+            embed_base_url=url, embed_model=model)
+        yield
+
+
 def check_embedding_settings() -> None:
     print("\n=== embedding settings ===")
     user = {"embed_base_url": "https://user.example/v1", "embed_model": "m"}
@@ -2848,11 +2861,14 @@ def check_embedding_settings() -> None:
         assert shared.source.endswith("embedding.json") and not shared.problem, shared
         default = settings(env={"RIKYU_EMBED_API_KEY": "k"})
         assert default.source == "facility default", default
-        assert default.model == config.get_facility("rikyu").embed_model, default
+        assert (default.base_url, default.model) == (
+            "https://lab.example/v1", "lab-model"), default
         keyless = settings()
         assert keyless.problem and keyless.key_name == "RIKYU_EMBED_API_KEY", keyless
         none = settings("crux")
-        assert "embed_base_url" in none.problem and "embedding.json" in none.problem, none
+        for part in ('"embed_base_url"', '"embed_model"', '"embed_api_key_name"',
+                     "embedding.json"):
+            assert part in none.problem, (part, none)
 
     def one_block_only():
         partial = {"embed_model": "m"}
@@ -2960,14 +2976,12 @@ def check_embedding_settings() -> None:
             assert (got.key_name, got.problem) == (variable, ""), got
             assert secret not in repr(got), "carried the key"
 
-    def registered_endpoint_keeps_its_own_chain():
-        got = settings(env={"HPC_AGENT_EMBED_API_KEY": "v"})
+    def registered_endpoint_takes_its_own_key_only():
+        others = {"HPC_AGENT_EMBED_API_KEY": "v", "HOKUSAI_EMBED_API_KEY": "v"}
+        got = settings(env=others)
         assert got.problem and got.key_name == "RIKYU_EMBED_API_KEY", got
-        both = {"RIKYU_EMBED_API_KEY": "v", "RCCS_EMBED_API_KEY": "v"}
-        assert settings(env=both).key_name == "RIKYU_EMBED_API_KEY"
-        assert settings(env={"RCCS_EMBED_API_KEY": "v"}).key_name == "RCCS_EMBED_API_KEY"
-        other = settings("hokusai", env={"HOKUSAI_EMBED_API_KEY": "v", **both})
-        assert other.key_name == "HOKUSAI_EMBED_API_KEY", other
+        got = settings(env={**others, "RIKYU_EMBED_API_KEY": "v"})
+        assert (got.key_name, got.problem) == ("RIKYU_EMBED_API_KEY", ""), got
 
     def broken_files_are_problems_not_errors():
         broken = ["{", "[]", "null", '"text"', b"\xff\xfe{}", "[" * 100_000]
@@ -3025,15 +3039,16 @@ def check_embedding_settings() -> None:
             config.shared_embedding_path().write_text(json.dumps({**user, "embed_model": "n"}))
             assert config.embed_settings("crux").model == "n"
 
-    for rule in (lookup_order, one_block_only, key_name_follows_the_variables,
-                 named_variable_must_be_set, only_a_conventional_variable_name_is_repeated,
-                 keyless_server_is_usable, key_name_is_a_variable_name, base_url_is_checked,
-                 model_is_non_blank_printable_text, an_unlocatable_file_is_a_problem,
-                 config_override_is_followed,
-                 only_the_three_settings_are_allowed, rejected_values_are_never_quoted,
-                 a_key_value_is_never_carried, registered_endpoint_keeps_its_own_chain,
-                 broken_files_are_problems_not_errors, files_are_read_on_every_call):
-        check(f"embedding settings: {rule.__name__.replace('_', ' ')}", rule)
+    with _registered_endpoint("rikyu"):
+        for rule in (lookup_order, one_block_only, key_name_follows_the_variables,
+                     named_variable_must_be_set, only_a_conventional_variable_name_is_repeated,
+                     keyless_server_is_usable, key_name_is_a_variable_name, base_url_is_checked,
+                     model_is_non_blank_printable_text, an_unlocatable_file_is_a_problem,
+                     config_override_is_followed,
+                     only_the_three_settings_are_allowed, rejected_values_are_never_quoted,
+                     a_key_value_is_never_carried, registered_endpoint_takes_its_own_key_only,
+                     broken_files_are_problems_not_errors, files_are_read_on_every_call):
+            check(f"embedding settings: {rule.__name__.replace('_', ' ')}", rule)
 
 
 class _Endpoint:
@@ -3302,7 +3317,25 @@ def check_embedding_search() -> None:
             settings = config.EmbedSettings(problem="none")
             assert index.search("queue", 1, settings).hits
 
+    def no_settings_says_what_to_write():
+        with _embedding_machine() as (endpoint, _):
+            got = search()
+            assert got.startswith("[search_method: bm25; No embedding endpoint is "
+                                  "configured. "), got[:300]
+            assert str(config.shared_embedding_path()) in got.split("\n")[0], got[:300]
+            assert not endpoint.seen
+
+    def a_registered_endpoint_is_searched_with_its_own_key():
+        env = {"CRUX_EMBED_API_KEY": secret, "HPC_AGENT_EMBED_API_KEY": "other"}
+        with _embedding_machine(env=env) as (endpoint, _), \
+                _registered_endpoint("crux", endpoint.url):
+            assert search().startswith("[docs_index: created for the first time, ")
+            assert set(endpoint.seen) == {(f"Bearer {secret}", "lab-model")}
+
     for label, fn in [
+        ("no settings at all says which file to write", no_settings_says_what_to_write),
+        ("a registered endpoint is searched with its own key",
+         a_registered_endpoint_is_searched_with_its_own_key),
         ("a new store is announced once", created_then_silent),
         ("settings and key are read on every search", settings_are_read_on_every_search),
         ("a settings problem is the reason and nothing is sent", a_problem_sends_nothing),
@@ -3348,9 +3381,10 @@ def check_embedding_doctor() -> None:
         return run(doctor.check_embedding, slug)
 
     def no_endpoint_chosen_is_a_warning():
-        with _embedding_machine() as (endpoint, _):
-            for slug, expected in [("crux", "No embedding endpoint is configured"),
-                                   ("rikyu", "No key for the default")]:
+        with _embedding_machine() as (endpoint, _), _registered_endpoint("rikyu"):
+            for slug, expected in [
+                    ("crux", str(config.shared_embedding_path())),
+                    ("rikyu", "set RIKYU_EMBED_API_KEY")]:
                 passed, printed = embedding(slug)
                 assert passed and printed.startswith(f"{doctor.WARN} embedding: "), printed
                 assert expected in printed, printed

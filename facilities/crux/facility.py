@@ -44,9 +44,6 @@ FACILITY = config.register_facility(
                  "connection.",
     default_host="crux",
     data_dir=Path(__file__).parent / "data",
-    # No embedding endpoint is registered here; users set their own.
-    embed_base_url="",
-    embed_model="",
     # ALCF's user guides are a stable, public, version-controlled site
     # (github.com/argonne-lcf/user-guides); PORTING.md §3's "genuinely
     # stable and worth pointing at" case.

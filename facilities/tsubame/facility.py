@@ -22,8 +22,6 @@ FACILITY = config.register_facility(
                 "Engine, fixed resource-type slices, and group point billing.",
     default_host="tsubame",
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="",
-    embed_model="",
     docs_cite_url="https://www.t4.cii.isct.ac.jp/en/",
     config_example={
         "ssh": {"host": "tsubame"},

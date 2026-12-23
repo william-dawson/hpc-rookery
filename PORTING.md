@@ -76,7 +76,7 @@ Use this table to decide where something belongs:
 |---|---|
 | A cluster fact (partitions, storage, limits, modules) | `data/<slug>_config.json` |
 | Prose an agent needs (dialect gotchas, module tables, failure modes) | `skill_notes/<workflow>.md` (§7) |
-| A connection/setting difference (host, embedding endpoint, guide filename, a `remotemanager.Computer` option) | a `register_facility(...)` argument (§5) |
+| A connection/setting difference (host, guide filename, a `remotemanager.Computer` option) | a `register_facility(...)` argument (§5) |
 | A scheduler-dialect difference already covered by a knob (GPU flag style, explicit `--nodes`, GPU vendor map) | a `SlurmBackend(...)` constructor argument (§6) |
 | Filling in a default the caller omitted (partition, account, anything) | your own `apply_defaults()` override — **write it out** |
 | Rejecting a spec the scheduler would reject confusingly | your own `validate_spec()` override — **write it out** |
@@ -478,8 +478,6 @@ FACILITY = config.register_facility(
                  "into the facility table.",
     default_host="mymachine",          # ssh.host fallback: a ~/.ssh/config alias, or user@hostname
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",  # shared RIKEN endpoint, or your own
-    embed_model="bge-m3:567m",
     docs_cite_url="",                  # leave blank unless you decided otherwise in §3
 
     # --- Required: what an unconfigured user is told (see §5a) ---
@@ -495,6 +493,10 @@ FACILITY = config.register_facility(
     # computer_defaults={"shell": "zsh"},       # only if §1's "connection quirks" applies
 )
 ```
+
+Public facilities register no embedding endpoint; users set their own. A
+fork whose users all reach one lab-wide server can pass `embed_base_url` and
+`embed_model`, and each user then puts its key in `<SLUG_UPPER>_EMBED_API_KEY`.
 
 Settings resolve environment variable > the user's config file > the
 default you gave `register_facility()`. The config file itself lives at

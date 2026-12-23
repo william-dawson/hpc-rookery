@@ -10,18 +10,16 @@ once, at import time (triggered by `server/hpc_mcp`'s top-level import of
 every `facilities/*/facility.py`), before anything in that facility's own
 module touches config:
 
-    # facilities/rikyu/facility.py
+    # facilities/mymachine/facility.py
     from pathlib import Path
     from hpc_agent_core import config as _core
 
     FACILITY = _core.register_facility(
-        slug="rikyu",
-        display_name="RIKYU (AI4S / GB200)",
-        description="RIKEN AI4S GB200 GPU cluster, Slurm, gpus_total dialect.",
-        default_host="login.rikyu.r-ccs.riken.jp",
+        slug="mymachine",
+        display_name="My Machine (Site)",
+        description="Slurm GPU cluster.",
+        default_host="mymachine",
         data_dir=Path(__file__).parent / "data",
-        embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",
-        embed_model="bge-m3:567m",
     )
 
 The other hpc_agent_core modules (middleware, doctor) take a
@@ -141,6 +139,9 @@ def register_facility(*, slug: str, display_name: str, description: str,
     facility's remotemanager.Computer (see computer_kwargs()) — e.g. a
     facility whose login shell needs a different `shell`, a longer
     `timeout`, or a specific `keyfile`.
+    embed_base_url and embed_model are for a fork whose users all reach one
+    lab-wide embedding server: it serves whoever has configured none, with
+    the key in <SLUG_UPPER>_EMBED_API_KEY. Public facilities leave them out.
     """
     if slug in _REGISTRY:
         raise ValueError(f"Facility {slug!r} is already registered")
@@ -482,16 +483,18 @@ def _registered_embed_settings(fac: Facility) -> EmbedSettings:
         shared = shared_embedding_path()
         return EmbedSettings(
             source=str(shared),
-            problem='No embedding endpoint is configured: set "embed_base_url" '
-                    f'and "embed_model" in {shared}.')
+            problem="No embedding endpoint is configured. To search by meaning, not "
+                    'just keywords, set "embed_base_url" and "embed_model" (an '
+                    f"OpenAI-compatible embeddings server) in {shared}, plus "
+                    '"embed_api_key_name" (the environment variable holding the '
+                    "key) if it needs one.")
     own = f"{fac.env_prefix}_EMBED_API_KEY"
-    key_name = next((n for n in (own, "RCCS_EMBED_API_KEY") if os.environ.get(n)), "")
-    if not key_name:
+    if not os.environ.get(own):
         return EmbedSettings(
             source="facility default", key_name=own,
             problem=f"No key for the default embedding endpoint: set {own}.")
     return EmbedSettings(base_url=fac.embed_base_url.rstrip("/"), model=fac.embed_model,
-                         key_name=key_name, source="facility default")
+                         key_name=own, source="facility default")
 
 
 def docs_source(facility: "Facility | str") -> Path:
