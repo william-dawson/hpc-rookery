@@ -15,6 +15,7 @@ belongs in tests/live_smoke.py instead.
     .venv/bin/python tests/conformance.py
 """
 import contextlib
+import hashlib
 import json
 import os
 import pathlib
@@ -114,6 +115,270 @@ def check_embedding_store() -> None:
         assert vectors.guide_hash(chunks) != vectors.guide_hash(moved)
         assert vectors.guide_hash(chunks) != vectors.guide_hash(chunks[::-1])
 
+    key = "sk-conformance-secret"
+    guide = [{"breadcrumb": f"Guide > {i}", "text": f"section {i}"} for i in range(70)]
+
+    class Stub:
+        """An endpoint: one vector per text, a different one for each model."""
+
+        def __init__(self, model="m1", base_url="https://a/v1", api_key=key):
+            self.model, self.base_url, self.api_key = model, base_url, api_key
+            self.weights = model  # changed alone, it is a swapped model
+            self.size = 8
+            self.error = None
+            self.answer = None
+            self.requests: list[list[str]] = []
+
+        def embed(self, texts):
+            self.requests.append(list(texts))
+            if self.error is not None:
+                raise self.error
+            if self.answer is not None:
+                return self.answer(texts)
+            return [[b - 127.5 for b in
+                     hashlib.sha256(f"{self.weights}\0{t}".encode()).digest()[:self.size]]
+                    for t in texts]
+
+    @contextlib.contextmanager
+    def home():
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {"HOME": tmp, "USERPROFILE": tmp}):
+            yield pathlib.Path(tmp)
+
+    def search(client, chunks=guide, store=None):
+        store = store or vectors.VectorStore("conf", chunks)
+        return store.query(vectors.chunk_text(chunks[3]), 2, client)
+
+    def unavailable(client, store=None) -> vectors.VectorsUnavailable:
+        try:
+            search(client, store=store)
+        except vectors.VectorsUnavailable as exc:
+            return exc
+        raise AssertionError("the search did not report the failure")
+
+    def state(client, chunks=guide):
+        return vectors.inspect_store("conf", chunks, client.base_url, client.model)
+
+    def created_then_reused():
+        with home() as tmp:
+            first, client = Stub(), Stub()
+            assert state(first) == "create"
+            assert not list(tmp.iterdir()), "inspecting wrote something"
+            hits, notice = search(first)
+            assert notice == ("[docs_index: created for the first time, "
+                              "70 sections, model m1]"), notice
+            assert hits[0]["breadcrumb"] == "Guide > 3" and len(hits) == 2
+            assert hits[0]["method"] == "vector" and hits[0]["score"] > 0.99
+            assert [len(r) for r in first.requests] == [32, 32, 7]
+            path = tmp / ".hpc-agent" / "docs_index" / "conf.npz"
+            assert vectors.store_path("conf") == path and path.exists()
+            assert state(client) == "reuse"
+            second = vectors.VectorStore("conf", guide)
+            again, notice = search(client, store=second)
+            assert notice == "" and again == hits
+            search(client, store=second)
+            assert [len(r) for r in client.requests] == [2, 1], client.requests
+
+    def each_cause_rebuilds():
+        longer = guide + [{"breadcrumb": "Guide > new", "text": "new"}]
+        edited = [*guide[:-1], {"breadcrumb": "Guide > 69", "text": "edited"}]
+        causes = [
+            (Stub(base_url="https://b/v1"), guide,
+             "endpoint changed from https://a/v1 to https://b/v1"),
+            (Stub("m2"), guide, "model changed from m1 to m2"),
+            (Stub(), longer, "the guide changed, 70 \u2192 71 sections"),
+            (Stub(), edited, "the guide changed, 70 sections"),
+        ]
+        for client, chunks, why in causes:
+            for same_session in (False, True):
+                if same_session and chunks is not guide:
+                    continue  # a session holds one guide
+                with home():
+                    store = vectors.VectorStore("conf", guide)
+                    search(Stub(), store=store)
+                    assert state(client, chunks) == f"rebuild: {why}"
+                    _, notice = search(client, chunks,
+                                       store if same_session else None)
+                    assert notice == f"[docs_index: rebuilt; {why}]", notice
+                    assert state(client, chunks) == "reuse"
+
+    def new_vector_size_rebuilds():
+        for same_session in (False, True):
+            with home():
+                store = vectors.VectorStore("conf", guide)
+                search(Stub(), store=store)
+                client = Stub()
+                client.size = 16
+                hits, notice = search(client, store=store if same_session else None)
+                assert notice == ("[docs_index: rebuilt; "
+                                  "vector size changed from 8 to 16]"), notice
+                assert hits[0]["breadcrumb"] == "Guide > 3"
+
+    def swapped_model_rebuilds():
+        with home():
+            search(Stub())
+            client = Stub()
+            client.weights = "another"
+            hits, notice = search(client)
+            assert notice == ("[docs_index: rebuilt; the server's answers for m1 "
+                              "no longer match the stored ones]"), notice
+            assert hits[0]["score"] > 0.99, "searched with the old vectors"
+
+    def older_format_rebuilds():
+        with home():
+            with patch.object(vectors, "FORMAT", vectors.FORMAT - 1):
+                search(Stub())
+            why = "the stored index has an older format"
+            assert state(Stub()) == f"rebuild: {why}"
+            assert search(Stub())[1] == f"[docs_index: rebuilt; {why}]"
+
+    def corrupt_file_rebuilds():
+        def nan_vectors(path):
+            with vectors.np.load(path) as data:
+                rows, stamp = data["vectors"], data["stamp"]
+            vectors.np.savez(path, vectors=rows * float("nan"), stamp=stamp)
+
+        damages = [
+            lambda path: path.write_bytes(b"not a zip file"),
+            lambda path: path.write_bytes(path.read_bytes()[:200]),
+            lambda path: path.write_bytes(b""),
+            nan_vectors,
+        ]
+        why = "the stored index was unreadable"
+        for damage in damages:
+            with home():
+                search(Stub())
+                damage(vectors.store_path("conf"))
+                assert state(Stub()) == f"rebuild: {why}"
+                assert search(Stub())[1] == f"[docs_index: rebuilt; {why}]"
+                assert state(Stub()) == "reuse"
+
+    def failed_rebuild_keeps_the_old_file():
+        def half_written(f, **arrays):
+            f.write(b"partial")
+            raise OSError("disk full")
+
+        with home():
+            search(Stub())
+            path = vectors.store_path("conf")
+            before = path.read_bytes()
+
+            client = Stub("m2")
+            def only_the_first_batch(texts):
+                client.error = OSError()
+                return [[1.0] * 8 for _ in texts]
+            client.answer = only_the_first_batch
+            unavailable(client)
+            assert path.read_bytes() == before, "a failed request changed the store"
+
+            with patch.object(vectors.np, "savez", half_written):
+                _, notice = search(Stub("m2"))
+            assert notice.endswith("; the index could not be saved]"), notice
+            assert path.read_bytes() == before, "a failed write changed the store"
+            assert list(path.parent.iterdir()) == [path], "temporary file left behind"
+
+    def unwritable_folder_still_searches():
+        with home() as tmp:
+            (tmp / ".hpc-agent").write_text("a file where the folder should be")
+            client = Stub()
+            store = vectors.VectorStore("conf", guide)
+            hits, notice = search(client, store=store)
+            assert hits[0]["breadcrumb"] == "Guide > 3"
+            assert notice.endswith("; the index could not be saved]"), notice
+            client.requests.clear()
+            assert search(client, store=store)[1] == ""
+            assert len(client.requests) == 1, "vectors were not kept in memory"
+
+    def failures_pause_before_a_retry():
+        now = [1000.0]
+        with home(), patch.object(vectors, "_clock", lambda: now[0]):
+            store = vectors.VectorStore("conf", guide)
+            client = Stub()
+            client.error = vectors.httpx.ConnectError("refused")
+            reason = unavailable(client, store).reason
+            now[0] += 299
+            assert unavailable(client, store).reason == reason
+            assert len(client.requests) == 1, "retried during the pause"
+            for name, value in [("api_key", "other"), ("model", "m2"),
+                                ("base_url", "https://b/v1")]:
+                before = len(client.requests)
+                setattr(client, name, value)
+                unavailable(client, store)
+                assert len(client.requests) == before + 1, f"new {name} not tried"
+            now[0] += 300
+            client.error = None
+            assert search(client, store=store)[0], "not retried after the pause"
+
+    def reasons_name_a_category_only():
+        httpx = vectors.httpx
+        request = httpx.Request("POST", "https://a/v1/embeddings")
+        secret = f"Illegal header value b'Bearer {key}'"
+        errors = [
+            (httpx.ConnectError(secret), "cannot connect to"),
+            (httpx.LocalProtocolError(secret), "cannot connect to"),
+            (httpx.InvalidURL(secret), "cannot connect to"),
+            (UnicodeEncodeError("ascii", key + "é", 0, 1, secret), "cannot connect to"),
+            (httpx.ConnectTimeout(secret), "timed out"),
+            (httpx.ReadTimeout(secret), "timed out"),
+            (httpx.HTTPStatusError(secret, request=request,
+                                   response=httpx.Response(401)), "answered HTTP 401"),
+            (json.JSONDecodeError(secret, key, 0), "unusable answer"),
+            (KeyError(key), "unusable answer"),
+            (RuntimeError(secret), "request to the embedding endpoint failed"),
+        ]
+        for error, category in errors:
+            with home():
+                client = Stub()
+                client.error = error
+                caught = unavailable(client)
+                assert category in str(caught), f"{error!r}: {caught}"
+                assert key not in str(caught) + repr(caught), str(caught)
+                assert caught.__context__ is None and caught.__cause__ is None, \
+                    f"{error!r} is still attached"
+                assert vectors.describe_error(error) == caught.reason
+
+    def bad_answers_are_refused():
+        bad = {
+            "one vector short": lambda t: [[1.0, 2.0]] * (len(t) - 1),
+            "two sizes": lambda t: [[1.0, 2.0]] * (len(t) - 1) + [[1.0]],
+            "not finite": lambda t: [[1.0, float("nan")]] * len(t),
+            "infinite": lambda t: [[1.0, float("inf")]] * len(t),
+            "all zero": lambda t: [[0.0, 0.0]] * len(t),
+            "empty vectors": lambda t: [[]] * len(t),
+            "not vectors": lambda t: ["text"] * len(t),
+            "numbers": lambda t: [1.0] * len(t),
+            "nested too deep": lambda t: [[[1.0]]] * len(t),
+            "null": lambda t: None,
+        }
+        for label, answer in bad.items():
+            with home():
+                client = Stub()
+                client.answer = answer
+                assert "unusable answer" in unavailable(client).reason, label
+                assert not vectors.store_path("conf").exists(), label
+
+    def key_stays_out_of_the_file():
+        with home():
+            search(Stub())
+            with vectors.np.load(vectors.store_path("conf")) as data:
+                assert sorted(data.files) == ["stamp", "vectors"]
+                assert key not in str(data["stamp"])
+
+    for label, fn in [
+        ("created on first search, reused by the next session", created_then_reused),
+        ("endpoint, model and guide changes rebuild", each_cause_rebuilds),
+        ("a new vector size rebuilds", new_vector_size_rebuilds),
+        ("a model swapped under the same name rebuilds", swapped_model_rebuilds),
+        ("an older format rebuilds", older_format_rebuilds),
+        ("a corrupt file rebuilds", corrupt_file_rebuilds),
+        ("a failed rebuild keeps the old file", failed_rebuild_keeps_the_old_file),
+        ("an unwritable folder still searches", unwritable_folder_still_searches),
+        ("a failure pauses retries until something changes", failures_pause_before_a_retry),
+        ("reasons name a category and carry no exception", reasons_name_a_category_only),
+        ("bad answers are refused", bad_answers_are_refused),
+        ("the key never reaches the file", key_stays_out_of_the_file),
+    ]:
+        check(f"embedding store: {label}", fn)
     check("embedding store: each stamp field is compared", each_field_is_compared)
     check("embedding store: two changed fields are both reported",
           two_fields_are_both_reported)
