@@ -2825,8 +2825,186 @@ def check_repo() -> None:
           tool_schemas_have_no_local_ref_indirection)
 
 
+def check_embedding_settings() -> None:
+    print("\n=== embedding settings ===")
+    user = {"embed_base_url": "https://user.example/v1", "embed_model": "m"}
+    secret = "hunter2-secret"
+
+    @contextlib.contextmanager
+    def machine(block=None, shared=None, env=None):
+        """An empty HOME and environment holding only what a case writes.
+        `block` is rikyu's "embedding" value; a str or bytes `shared`, or
+        `block`, is written as the raw file."""
+        with tempfile.TemporaryDirectory() as home, \
+                patch.dict(os.environ, {"HOME": home, **(env or {})}, clear=True):
+            directory = pathlib.Path(home, ".hpc-agent")
+            directory.mkdir()
+            for name, value in (("rikyu.json", block), ("embedding.json", shared)):
+                if value is None:
+                    continue
+                if isinstance(value, dict) and name == "rikyu.json":
+                    value = {"embedding": value}
+                if not isinstance(value, (str, bytes)):
+                    value = json.dumps(value)
+                (directory / name).write_bytes(
+                    value if isinstance(value, bytes) else value.encode())
+            yield
+
+    def settings(slug="rikyu", **files):
+        with machine(**files):
+            return config.embed_settings(slug)
+
+    def lookup_order():
+        own = settings(block=user, shared={**user, "embed_model": "shared"})
+        assert (own.model, own.problem) == ("m", ""), own
+        assert own.source.endswith("rikyu.json"), own
+        shared = settings(shared=user)
+        assert shared.source.endswith("embedding.json") and not shared.problem, shared
+        default = settings(env={"RIKYU_EMBED_API_KEY": "k"})
+        assert default.source == "facility default", default
+        assert default.model == config.get_facility("rikyu").embed_model, default
+        keyless = settings()
+        assert keyless.problem and keyless.key_name == "RIKYU_EMBED_API_KEY", keyless
+        none = settings("crux")
+        assert "embed_base_url" in none.problem and "embedding.json" in none.problem, none
+
+    def one_block_only():
+        partial = {"embed_model": "m"}
+        for files in ({"block": partial, "shared": user}, {"block": "{", "shared": user},
+                      {"shared": partial, "env": {"RIKYU_EMBED_API_KEY": "k"}}):
+            got = settings(**files)
+            assert got.problem and not (got.base_url or got.model), got
+
+    def key_name_follows_the_variables():
+        cases = [
+            ({"embed_api_key_name": "MINE"}, {"MINE": "v"}, "MINE"),
+            ({"embed_api_key_name": "MINE"},
+             {"MINE": "v", "HPC_AGENT_EMBED_API_KEY": "v"}, "MINE"),
+            ({}, {"HPC_AGENT_EMBED_API_KEY": "v"}, "HPC_AGENT_EMBED_API_KEY"),
+            ({}, {"HPC_AGENT_EMBED_API_KEY": ""}, ""),
+        ]
+        for extra, env, key_name in cases:
+            got = settings(block={**user, **extra}, env=env)
+            assert (got.key_name, got.problem) == (key_name, ""), (extra, env, got)
+
+    def named_variable_must_be_set():
+        for env in ({}, {"MINE": ""}):
+            got = settings(shared={**user, "embed_api_key_name": "MINE"},
+                           env={"HPC_AGENT_EMBED_API_KEY": "v", **env})
+            assert "MINE" in got.problem and got.key_name == "MINE", got
+
+    def only_a_conventional_variable_name_is_repeated():
+        pasted = "hf_Hunter2Secret"
+        got = settings(shared={**user, "embed_api_key_name": pasted})
+        assert "embed_api_key_name" in got.problem and not got.key_name, got
+        assert pasted not in repr(got), "repeated what may be a key"
+        got = settings(shared={**user, "embed_api_key_name": "my_key"}, env={"my_key": "v"})
+        assert (got.key_name, got.problem) == ("my_key", ""), got
+
+    def keyless_server_is_usable():
+        got = settings(shared=user)
+        assert (got.problem, got.key_name) == ("", ""), got
+
+    def key_name_is_a_variable_name():
+        for name in ("1KEY", "MY-KEY", "KEY\n", "", 5):
+            got = settings(shared={**user, "embed_api_key_name": name})
+            assert "embed_api_key_name" in got.problem, (name, got)
+
+    def base_url_is_checked():
+        rejected = [None, 5, "", "host/v1", "ftp://host", "https:///v1", "https://:80",
+                    "https://u:p@host", "https://@host", "https://host?k=1",
+                    "https://host?", "https://host#f", "https://ho st", "https://host\n",
+                    "https://host:port", "https://[host"]
+        for url in rejected:
+            got = settings(shared={**user, "embed_base_url": url})
+            assert "embed_base_url" in got.problem and not got.base_url, (url, got)
+        for url, kept in (("http://localhost:11434/v1/", "http://localhost:11434/v1"),
+                          ("https://[::1]:8/v1//", "https://[::1]:8/v1")):
+            got = settings(shared={**user, "embed_base_url": url})
+            assert (got.base_url, got.problem) == (kept, ""), got
+
+    def only_the_three_settings_are_allowed():
+        # "api_key" is what users' files hold today.
+        for extra in ({"api_key": secret}, {"api_key": ""}, {"embed_url": "x"},
+                      {secret: 1}):
+            for files, at in (
+                    ({"block": extra}, 'The "embedding" block in'),
+                    ({"block": extra, "shared": user}, 'The "embedding" block in'),
+                    ({"block": {**user, **extra}}, 'The "embedding" block in'),
+                    ({"shared": {**user, **extra}}, "embedding.json may"),
+                    ({"shared": extra}, "embedding.json may")):
+                got = settings(**files, env={"RIKYU_EMBED_API_KEY": "v"})
+                assert at in got.problem and not got.base_url, (files.keys(), got)
+                assert all(f'"{n}"' in got.problem for n in
+                           ("embed_base_url", "embed_model", "embed_api_key_name")), got
+                assert secret not in repr(got) and "embed_url" not in got.problem, got
+        for block in ('{}', '{"embedding": null}', {}, {"api_key": None}):
+            got = settings(block=block, shared=user)
+            assert got.source.endswith("embedding.json") and not got.problem, (block, got)
+
+    def rejected_values_are_never_quoted():
+        cases = [
+            {"shared": {**user, "embed_base_url": f"https://u:{secret}@host"}},
+            {"shared": {**user, "embed_model": [secret]}},
+            {"shared": {**user, "embed_api_key_name": f"{secret}!"}},
+            {"shared": f'{{"api_key": "{secret}",}}'},
+            {"block": secret},
+        ]
+        for files in cases:
+            got = settings(**files)
+            assert got.problem and secret not in repr(got), (files.keys(), got)
+
+    def a_key_value_is_never_carried():
+        # Any value passes: only the client that sends it may look at it.
+        value = f" {secret}\n"
+        for files, variable in (
+                ({"shared": {**user, "embed_api_key_name": "MINE"}}, "MINE"),
+                ({"shared": user}, "HPC_AGENT_EMBED_API_KEY"),
+                ({}, "RIKYU_EMBED_API_KEY")):
+            got = settings(**files, env={variable: value})
+            assert (got.key_name, got.problem) == (variable, ""), got
+            assert secret not in repr(got), "carried the key"
+
+    def registered_endpoint_keeps_its_own_chain():
+        got = settings(env={"HPC_AGENT_EMBED_API_KEY": "v"})
+        assert got.problem and got.key_name == "RIKYU_EMBED_API_KEY", got
+        both = {"RIKYU_EMBED_API_KEY": "v", "RCCS_EMBED_API_KEY": "v"}
+        assert settings(env=both).key_name == "RIKYU_EMBED_API_KEY"
+        assert settings(env={"RCCS_EMBED_API_KEY": "v"}).key_name == "RCCS_EMBED_API_KEY"
+
+    def broken_files_are_problems_not_errors():
+        broken = ["{", "[]", "null", '"text"', b"\xff\xfe{}", "[" * 100_000]
+        cases = [{kind: raw} for kind in ("block", "shared") for raw in broken]
+        cases += [{"block": '{"embedding": []}'}, {"block": '{"embedding": ""}'},
+                  {"block": '{"embedding": 5}'}]
+        for files in cases:
+            got = settings(**files)
+            assert got.problem, (str(files)[:60], got)
+        with machine():
+            config.shared_embedding_path().mkdir()  # unreadable as a file
+            assert config.embed_settings("rikyu").problem
+        nulls = settings(block={"embed_model": None},
+                         shared={**user, "embed_api_key_name": None})
+        assert nulls.source.endswith("embedding.json") and not nulls.problem, nulls
+
+    def files_are_read_on_every_call():
+        with machine(shared=user):
+            assert config.embed_settings("crux").model == "m"
+            config.shared_embedding_path().write_text(json.dumps({**user, "embed_model": "n"}))
+            assert config.embed_settings("crux").model == "n"
+
+    for rule in (lookup_order, one_block_only, key_name_follows_the_variables,
+                 named_variable_must_be_set, only_a_conventional_variable_name_is_repeated,
+                 keyless_server_is_usable, key_name_is_a_variable_name, base_url_is_checked,
+                 only_the_three_settings_are_allowed, rejected_values_are_never_quoted,
+                 a_key_value_is_never_carried, registered_endpoint_keeps_its_own_chain,
+                 broken_files_are_problems_not_errors, files_are_read_on_every_call):
+        check(f"embedding settings: {rule.__name__.replace('_', ' ')}", rule)
+
+
 def main() -> int:
     check_repo()
+    check_embedding_settings()
     for fac in config.list_facilities():
         check_facility(fac.slug)
     check_embedding_store()
