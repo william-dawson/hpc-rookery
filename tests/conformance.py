@@ -315,7 +315,9 @@ def check_embedding_store() -> None:
             client.error = vectors.httpx.ConnectError("refused")
             reason = unavailable(client, store).reason
             now[0] += 299
-            assert unavailable(client, store).reason == reason
+            assert unavailable(client, store).reason == (
+                f"{reason}; the endpoint was not tried again, and will be after "
+                "at most 5 minutes")
             assert len(client.requests) == 1, "retried during the pause"
             for name, value in [("key_name", "OTHER_VAR"), ("model", "m2"),
                                 ("base_url", "https://b/v1")]:
@@ -333,9 +335,10 @@ def check_embedding_store() -> None:
         quoted = f"Illegal header value b'Bearer {secret}'"
         errors = [
             (httpx.ConnectError(quoted), "cannot connect to"),
-            (httpx.LocalProtocolError(quoted), "cannot connect to"),
-            (httpx.InvalidURL(quoted), "cannot connect to"),
-            (UnicodeEncodeError("ascii", secret + "é", 0, 1, quoted), "cannot connect to"),
+            (httpx.LocalProtocolError(quoted), "value of the key variable"),
+            (httpx.InvalidURL(quoted), "address and proxy settings"),
+            (UnicodeEncodeError("ascii", secret + "é", 0, 1, quoted),
+             "value of the key variable"),
             (httpx.ConnectTimeout(quoted), "timed out"),
             (httpx.ReadTimeout(quoted), "timed out"),
             (httpx.HTTPStatusError(quoted, request=request,
@@ -2929,6 +2932,7 @@ def check_embedding_settings() -> None:
                 assert all(f'"{n}"' in got.problem for n in
                            ("embed_base_url", "embed_model", "embed_api_key_name")), got
                 assert secret not in repr(got) and "embed_url" not in got.problem, got
+                assert "name of an environment variable" in got.problem, got
         for block in ('{}', '{"embedding": null}', {}, {"api_key": None}):
             got = settings(block=block, shared=user)
             assert got.source.endswith("embedding.json") and not got.problem, (block, got)
@@ -3115,10 +3119,10 @@ def check_embedding_search() -> None:
     secret = "sk-search-secret"
     nothing = "No matching documentation sections found."
 
-    def block(model="m1", name="MY_KEY"):
-        def content(url):
+    def block(model="m1", name="MY_KEY", url=None):
+        def content(local):
             extra = {"embed_api_key_name": name} if name else {}
-            return {"embed_base_url": url, "embed_model": model, **extra}
+            return {"embed_base_url": url or local, "embed_model": model, **extra}
         return content
 
     def search(query="storage quota", top_k=2, slug="crux"):
@@ -3175,7 +3179,9 @@ def check_embedding_search() -> None:
                                   "answered HTTP 401]\n\n## "), got[:200]
         # httpx refuses this header value and quotes it in its exception.
         with _embedding_machine(block(), {"MY_KEY": secret + "\n"}):
-            assert search().startswith("[search_method: bm25; cannot connect")
+            assert search().startswith(
+                "[search_method: bm25; the request could not be sent: check the "
+                "value of the key variable]")
 
     def unexpected_errors_fall_back():
         with _embedding_machine(block(), {"MY_KEY": secret}):
@@ -3252,6 +3258,37 @@ def check_embedding_search() -> None:
         finally:
             other.close()
 
+    def unsendable_requests_do_not_blame_the_endpoint():
+        key_value = "check the value of the key variable"
+        address = "check the endpoint address and proxy settings"
+        remote = "http://embed.invalid/v1"
+        cases = [
+            (None, {"MY_KEY": secret + "é"}, key_value),
+            ("http://a..b/v1", {}, address),
+            ("http://xn--/v1", {}, address),
+            (remote, {"HTTP_PROXY": "junk://[", "NO_PROXY": ""}, address),
+            (remote, {"HTTP_PROXY": "http://h:port", "NO_PROXY": ""}, address),
+        ]
+        for url, env, advice in cases:
+            with _embedding_machine(block(url=url), {"MY_KEY": secret, **env}):
+                got = search()
+                assert got.startswith("[search_method: bm25; the request could not "
+                                      f"be sent: {advice}]"), (url, env, got[:200])
+
+    def a_rebuild_without_a_file_is_not_a_first_time():
+        for lose in ("unwritable", "deleted"):
+            with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, write):
+                folder = pathlib.Path(os.environ["HOME"], ".hpc-agent", "docs_index")
+                if lose == "unwritable":
+                    folder.write_text("a file where the folder should be")
+                search()
+                if lose == "deleted":
+                    (folder / "crux.npz").unlink()
+                write(block("m2")(endpoint.url))
+                got = search()
+                assert got.startswith("[docs_index: rebuilt; model changed from "
+                                      "m1 to m2"), (lose, got[:200])
+
     def ingest_writes_sections_and_old_vectors_are_ignored():
         from hpc_agent_core.rag.ingest import build_index
         from hpc_agent_core.rag.store import DocsIndex
@@ -3277,6 +3314,10 @@ def check_embedding_search() -> None:
         ("debug logging never shows the key", debug_logging_never_shows_the_key),
         ("a loopback request skips the proxy", a_loopback_request_skips_the_proxy),
         ("a redirect is not followed", a_redirect_is_not_followed),
+        ("an unsendable request does not blame the endpoint",
+         unsendable_requests_do_not_blame_the_endpoint),
+        ("a rebuild without a stored file says what changed",
+         a_rebuild_without_a_file_is_not_a_first_time),
         ("ingest writes sections only and old vectors are ignored",
          ingest_writes_sections_and_old_vectors_are_ignored),
     ]:
@@ -3325,7 +3366,7 @@ def check_embedding_doctor() -> None:
                 assert not passed, printed
                 assert printed.startswith(f"{doctor.FAIL} embedding: "), printed
                 assert not endpoint.seen
-        assert "as set in this shell" in printed, printed
+                assert "as set in this shell" not in printed, printed
 
     def a_working_endpoint_is_described():
         with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, write):
@@ -3344,7 +3385,7 @@ def check_embedding_doctor() -> None:
             assert not passed and "answered HTTP 401" in printed, printed
         with _embedding_machine(block(), {"MY_KEY": secret + "\n"}):
             passed, printed = embedding()
-            assert not passed and "cannot connect" in printed, printed
+            assert not passed and "value of the key variable" in printed, printed
 
     def a_key_over_plain_http_is_warned():
         cases = [
@@ -3361,6 +3402,13 @@ def check_embedding_doctor() -> None:
                     patch.object(EmbeddingClient, "embed", return_value=[[1.0]]):
                 printed = embedding()[1]
                 assert ("unencrypted" in printed) == warned, (url, name, printed)
+
+    def answers_search_would_reject_fail():
+        for answer in ([[0.0, 0.0]], ["text"], ["123"], [[float("nan")]], []):
+            with _embedding_machine(block(), {"MY_KEY": secret}), \
+                    patch.object(EmbeddingClient, "embed", return_value=answer):
+                passed, printed = embedding()
+                assert not passed and "unusable answer" in printed, (answer, printed)
 
     def the_index_reports_the_next_search():
         def index():
@@ -3386,6 +3434,7 @@ def check_embedding_doctor() -> None:
         ("a working endpoint is described without its key", a_working_endpoint_is_described),
         ("a failing probe names a category only", a_failing_probe_names_a_category),
         ("a key over plain http is warned about", a_key_over_plain_http_is_warned),
+        ("an answer search would reject fails", answers_search_would_reject_fail),
         ("the index says what the next search will do", the_index_reports_the_next_search),
     ]:
         check(f"embedding doctor: {label}", fn)

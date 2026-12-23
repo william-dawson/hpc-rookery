@@ -216,34 +216,33 @@ def check_embedding(facility: str) -> bool:
     Having no endpoint is a WARN: keyword search is a supported way to run.
     """
     from hpc_agent_core.rag.embed import get_client, is_loopback
-    from hpc_agent_core.rag.vectors import describe_error
+    from hpc_agent_core.rag.vectors import VectorsUnavailable, embed_rows
 
     settings = config.embed_settings(facility)
-    # Only the name is reported; this shell's environment is not the server's.
-    origin = (f"key from {settings.key_name} as set in this shell; the MCP server "
-              "may see a different environment") if settings.key_name else "no key"
     if settings.problem:
         # A file the user wrote and got wrong is an error; not having one, or a
         # key for the default endpoint, is not.
         wrong = (settings.source != "facility default"
                  and os.path.lexists(settings.source))
-        hint = f" ({origin})" if settings.key_name else ""
         print(f"{FAIL if wrong else WARN} embedding: {settings.problem} "
-              f"Docs search uses keywords.{hint}")
+              "Docs search uses keywords.")
         return not wrong
 
     url = urlsplit(settings.base_url)
     if settings.key_name and url.scheme == "http" and not is_loopback(settings.base_url):
         print(f"{WARN} embedding: the key would travel unencrypted to "
               f"{url.hostname}; use https")
+    # Only the name is reported; this shell's environment is not the server's.
+    origin = (f"key from {settings.key_name} as set in this shell; the MCP server "
+              "may see a different environment") if settings.key_name else "no key"
     what = (f"{settings.model} @ {settings.base_url} "
             f"(settings: {settings.source}; {origin})")
-    try:
-        dimension = len(get_client(settings).embed(["connectivity probe"])[0])
-    except Exception as e:
-        print(f"{FAIL} embedding: {what}: {describe_error(e)}")
+    try:  # checked as search checks it, so OK here means search can use it
+        rows = embed_rows(get_client(settings), ["connectivity probe"])
+    except VectorsUnavailable as exc:
+        print(f"{FAIL} embedding: {what}: {exc.reason}")
         return False
-    print(f"{OK} embedding: {what}, dim {dimension}")
+    print(f"{OK} embedding: {what}, dim {rows.shape[1]}")
     return True
 
 

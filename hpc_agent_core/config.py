@@ -443,7 +443,9 @@ def _user_embed_settings(block: dict, path: Path, where: str) -> EmbedSettings:
         place = f'The "embedding" block in {path}' if where else str(path)
         allowed = ", ".join(f'"{n}"' for n in _EMBED_SETTING_NAMES)
         return EmbedSettings(source=str(path),
-                             problem=f"{place} may hold only these settings: {allowed}.")
+                             problem=f"{place} may hold only these settings: {allowed}. "
+                                     '"embed_api_key_name" is the name of an environment '
+                                     "variable, not a key.")
 
     url = block.get("embed_base_url")
     if not _is_endpoint_url(url):

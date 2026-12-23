@@ -17,6 +17,8 @@ from pathlib import Path
 import httpx
 import numpy as np
 
+from hpc_agent_core.rag.embed import UnusableAddress
+
 #: Bump when the layout of the store file or the meaning of a stamp changes.
 FORMAT = 1
 BATCH = 32
@@ -89,9 +91,14 @@ def describe_error(exc: BaseException) -> str:
         return "the embedding endpoint timed out"
     if isinstance(exc, httpx.HTTPStatusError):
         return f"the embedding endpoint answered HTTP {exc.response.status_code}"
-    # A key or URL that cannot be encoded fails before anything is sent,
-    # although UnicodeEncodeError is a ValueError like a bad answer.
-    if isinstance(exc, (httpx.TransportError, httpx.InvalidURL, UnicodeEncodeError, OSError)):
+    # These two kinds fail before anything is sent, so the endpoint is not at
+    # fault. UnicodeEncodeError is also a ValueError, like a bad answer.
+    if isinstance(exc, (httpx.LocalProtocolError, UnicodeEncodeError)):
+        return "the request could not be sent: check the value of the key variable"
+    if isinstance(exc, (UnusableAddress, httpx.InvalidURL)):
+        return ("the request could not be sent: check the endpoint address and "
+                "proxy settings")
+    if isinstance(exc, (httpx.TransportError, OSError)):
         return "cannot connect to the embedding endpoint"
     if isinstance(exc, (httpx.DecodingError, ValueError, KeyError, IndexError,
                         TypeError, AttributeError, OverflowError, RecursionError)):
@@ -99,7 +106,7 @@ def describe_error(exc: BaseException) -> str:
     return "the request to the embedding endpoint failed"
 
 
-def _embed(client, texts: list[str]) -> np.ndarray:
+def embed_rows(client, texts: list[str]) -> np.ndarray:
     """One unit-length row per text, or VectorsUnavailable."""
     try:
         answers = []
@@ -210,7 +217,9 @@ class VectorStore:
         with self._lock:
             failed_at, reason = self._failures.get(attempt, (None, ""))
             if failed_at is not None and _clock() - failed_at < RETRY_SECONDS:
-                raise VectorsUnavailable(reason)
+                raise VectorsUnavailable(
+                    f"{reason}; the endpoint was not tried again, and will be "
+                    f"after at most {RETRY_SECONDS // 60} minutes")
             try:
                 q, rows, notice = self._vectors_for(text, client)
             except VectorsUnavailable as exc:
@@ -229,13 +238,15 @@ class VectorStore:
         if self._memory is not None:
             stamp, rows = self._memory
             if not describe_changes(stamp, expected):
-                q = _embed(client, [text])[0]
+                q = embed_rows(client, [text])[0]
                 if len(q) == stamp.dimension:
                     return q, rows, ""
                 return self._build(text, client, expected, stamp, "")
         why, stored, rows = _load(self.path, expected)
+        if stored is None and not why and self._memory is not None:
+            stored = self._memory[0]  # no file, yet this is not a first time
         if rows is not None:
-            q, probe = _embed(client, [text, chunk_text(self.chunks[0])])
+            q, probe = embed_rows(client, [text, chunk_text(self.chunks[0])])
             if len(q) == stored.dimension:
                 if float(rows[0] @ probe) >= SAME_MODEL_COSINE:
                     self._memory = (stored, rows)
@@ -246,7 +257,7 @@ class VectorStore:
 
     def _build(self, text: str, client, expected: Stamp, old: Stamp | None,
                why: str) -> tuple[np.ndarray, np.ndarray, str]:
-        answers = _embed(client, [chunk_text(c) for c in self.chunks] + [text])
+        answers = embed_rows(client, [chunk_text(c) for c in self.chunks] + [text])
         rows, q = answers[:-1], answers[-1]
         stamp = replace(expected, dimension=rows.shape[1])
         if old is not None:
