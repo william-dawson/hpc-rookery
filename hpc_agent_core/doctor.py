@@ -3,10 +3,10 @@
 Checks the config file, SSH access to the cluster, scheduler availability,
 the embedding endpoint, and the docs index — for every registered facility
 by default (call with a single `facility` slug to check just one). Exits
-nonzero if a required check fails for any facility checked (the embedding
-endpoint is optional — docs search falls back to BM25; a missing/malformed
-config file is a WARN, not a FAIL, per the "never fail to start" invariant
-— see PORTING.md).
+nonzero if a required check fails for any facility checked. An embedding
+endpoint is optional, since docs search falls back to BM25: having none is a
+WARN, while wrong settings or a failing endpoint are a FAIL. A missing config
+file is a WARN, per the "never fail to start" invariant (see PORTING.md).
 
 server/hpc_mcp/doctor.py is the entry point:
 
@@ -26,9 +26,12 @@ Fugaku's scheduler, because a Fugaku login node has Slurm installed for
 unrelated pre/post-processing work. The probe succeeded and the answer was
 wrong.
 """
+import ipaddress
 import json
+import os
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 from hpc_agent_core import config
 
@@ -208,28 +211,49 @@ def check_commands_on_path(facility: str, names, label: str) -> bool:
     return True
 
 
-def check_embedding(facility: str) -> bool:
-    """Probe the embedding endpoint, or report a WARN if the facility has no
-    shared endpoint configured at all (not every facility has one — a
-    facility that never registers embed_base_url/embed_model with real
-    values is BM25-only by design, which is fine, not a failure). A
-    configured endpoint that merely lacks/rejects an API key still attempts
-    the connection and reports FAIL, since that's a real signal (e.g. a 401)
-    worth surfacing, unlike "no endpoint decided for this facility" which
-    isn't an error to fix.
-    """
-    fac = config.get_facility(facility)
-    if not (fac.embed_base_url and fac.embed_model):
-        print(f"{WARN} embedding: not configured for this facility; docs search uses BM25 keyword matching")
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
         return True
-    from hpc_agent_core.rag.embed import get_client
     try:
-        client = get_client(config.embed_settings(fac))
-        vector = client.embed(["connectivity probe"])[0]
-    except Exception as e:
-        print(f"{FAIL} embedding ({fac.embed_model} @ {fac.embed_base_url}): {e}")
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
         return False
-    print(f"{OK} embedding: {fac.embed_model} @ {fac.embed_base_url} (dim {len(vector)})")
+
+
+def check_embedding(facility: str) -> bool:
+    """Say which embedding settings apply and probe their endpoint.
+
+    Having no endpoint is a WARN: keyword search is a supported way to run.
+    """
+    from hpc_agent_core.rag.embed import get_client
+    from hpc_agent_core.rag.vectors import describe_error
+
+    settings = config.embed_settings(facility)
+    # Only the name is reported; this shell's environment is not the server's.
+    origin = (f"key from {settings.key_name} as set in this shell; the MCP server "
+              "may see a different environment") if settings.key_name else "no key"
+    if settings.problem:
+        # A file the user wrote and got wrong is an error; not having one, or a
+        # key for the default endpoint, is not.
+        wrong = (settings.source != "facility default"
+                 and os.path.lexists(settings.source))
+        hint = f" ({origin})" if settings.key_name else ""
+        print(f"{FAIL if wrong else WARN} embedding: {settings.problem} "
+              f"Docs search uses keywords.{hint}")
+        return not wrong
+
+    url = urlsplit(settings.base_url)
+    if settings.key_name and url.scheme == "http" and not _is_loopback(url.hostname):
+        print(f"{WARN} embedding: the key would travel unencrypted to "
+              f"{url.hostname}; use https")
+    what = (f"{settings.model} @ {settings.base_url} "
+            f"(settings: {settings.source}; {origin})")
+    try:
+        dimension = len(get_client(settings).embed(["connectivity probe"])[0])
+    except Exception as e:
+        print(f"{FAIL} embedding: {what}: {describe_error(e)}")
+        return False
+    print(f"{OK} embedding: {what}, dim {dimension}")
     return True
 
 
@@ -253,19 +277,16 @@ def check_docs_index(facility: str) -> bool:
               f"python -m hpc_agent_core.rag.ingest {facility}")
         return False
     with open(chunks_path) as f:
-        n_chunks = len(json.load(f))
-    emb_path = index_dir / "embeddings.npy"
-    if not emb_path.exists():
-        print(f"{OK} docs index: {n_chunks} chunks (no embeddings — BM25 only; "
-              f"run: python -m hpc_agent_core.rag.ingest {facility})")
-        return True
-    import numpy as np
-    n_vectors = np.load(emb_path).shape[0]
-    if n_vectors != n_chunks:
-        print(f"{FAIL} docs index: {n_chunks} chunks but {n_vectors} embeddings — "
-              f"rebuild with: python -m hpc_agent_core.rag.ingest {facility}")
-        return False
-    print(f"{OK} docs index: {n_chunks} chunks with embeddings")
+        chunks = json.load(f)
+    from hpc_agent_core.rag.vectors import inspect_store
+
+    settings = config.embed_settings(facility)
+    if settings.problem:
+        state = "keyword search only"
+    else:
+        state = "next search: " + inspect_store(
+            config.resolve(facility).slug, chunks, settings.base_url, settings.model)
+    print(f"{OK} docs index: {len(chunks)} sections ({state})")
     return True
 
 

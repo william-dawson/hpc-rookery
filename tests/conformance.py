@@ -3207,6 +3207,114 @@ def check_embedding_search() -> None:
         check(f"embedding search: {label}", fn)
 
 
+def check_embedding_doctor() -> None:
+    print("\n=== embedding doctor ===")
+    from hpc_agent_core import doctor, docs_server
+    from hpc_agent_core.rag.embed import EmbeddingClient
+
+    secret = "sk-doctor-secret"
+
+    def block(model="m1", name="MY_KEY", url=None):
+        def content(local):
+            extra = {"embed_api_key_name": name} if name else {}
+            return {"embed_base_url": url or local, "embed_model": model, **extra}
+        return content
+
+    def run(check_one, slug="crux"):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            passed = check_one(slug)
+        printed = out.getvalue()
+        assert secret not in printed, printed
+        return passed, printed
+
+    def embedding(slug="crux"):
+        return run(doctor.check_embedding, slug)
+
+    def no_endpoint_chosen_is_a_warning():
+        with _embedding_machine() as (endpoint, _):
+            for slug, expected in [("crux", "No embedding endpoint is configured"),
+                                   ("rikyu", "No key for the default")]:
+                passed, printed = embedding(slug)
+                assert passed and printed.startswith(f"{doctor.WARN} embedding: "), printed
+                assert expected in printed, printed
+            assert not endpoint.seen
+
+    def a_wrong_block_fails():
+        for shared, env in [
+                (lambda url: {"api_key": secret}, {}),
+                (lambda url: {}, {}),
+                (block(), {})]:  # the named variable is unset
+            with _embedding_machine(shared, env) as (endpoint, _):
+                passed, printed = embedding()
+                assert not passed, printed
+                assert printed.startswith(f"{doctor.FAIL} embedding: "), printed
+                assert not endpoint.seen
+        assert "as set in this shell" in printed, printed
+
+    def a_working_endpoint_is_described():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, write):
+            passed, printed = embedding()
+            assert passed and printed.startswith(f"{doctor.OK} embedding: m1 @ {endpoint.url} "), printed
+            for part in ("embedding.json", "key from MY_KEY", "different environment", "dim 8"):
+                assert part in printed, (part, printed)
+            assert doctor.WARN not in printed, "warned about a loopback endpoint"
+            write(block(name=None)(endpoint.url))
+            assert "no key" in embedding()[1]
+
+    def a_failing_probe_names_a_category():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+            endpoint.status = 401
+            passed, printed = embedding()
+            assert not passed and "answered HTTP 401" in printed, printed
+        with _embedding_machine(block(), {"MY_KEY": secret + "\n"}):
+            passed, printed = embedding()
+            assert not passed and "cannot connect" in printed, printed
+
+    def a_key_over_plain_http_is_warned():
+        cases = [
+            ("http://embed.example/v1", "MY_KEY", True),
+            ("http://10.0.0.1/v1", "MY_KEY", True),
+            ("http://embed.example/v1", None, False),
+            ("https://embed.example/v1", "MY_KEY", False),
+            ("http://localhost:1/v1", "MY_KEY", False),
+            ("http://127.0.0.2/v1", "MY_KEY", False),
+            ("http://[::1]:1/v1", "MY_KEY", False),
+        ]
+        for url, name, warned in cases:
+            with _embedding_machine(block(name=name, url=url), {"MY_KEY": secret}), \
+                    patch.object(EmbeddingClient, "embed", return_value=[[1.0]]):
+                printed = embedding()[1]
+                assert ("unencrypted" in printed) == warned, (url, name, printed)
+
+    def the_index_reports_the_next_search():
+        def index():
+            passed, printed = run(doctor.check_docs_index)
+            assert passed and "rag.ingest" not in printed, printed
+            return printed
+
+        with _embedding_machine() as (endpoint, write):
+            count = len(docs_server._index("crux").chunks)
+            assert index() == (f"{doctor.OK} docs index: {count} sections "
+                               "(keyword search only)\n")
+            write(block(name=None)(endpoint.url))
+            assert "(next search: create)" in index()
+            docs_server._index("crux").search("storage", 1, config.embed_settings("crux"))
+            assert "(next search: reuse)" in index()
+            write(block("m2", name=None)(endpoint.url))
+            assert "(next search: rebuild: model changed from m1 to m2)" in index()
+            assert len(endpoint.seen) == 1, "the doctor built or called something"
+
+    for label, fn in [
+        ("no chosen endpoint is a warning", no_endpoint_chosen_is_a_warning),
+        ("a wrong settings block fails", a_wrong_block_fails),
+        ("a working endpoint is described without its key", a_working_endpoint_is_described),
+        ("a failing probe names a category only", a_failing_probe_names_a_category),
+        ("a key over plain http is warned about", a_key_over_plain_http_is_warned),
+        ("the index says what the next search will do", the_index_reports_the_next_search),
+    ]:
+        check(f"embedding doctor: {label}", fn)
+
+
 def main() -> int:
     check_repo()
     check_embedding_settings()
@@ -3214,6 +3322,7 @@ def main() -> int:
         check_facility(fac.slug)
     check_embedding_store()
     check_embedding_search()
+    check_embedding_doctor()
 
     print()
     if FAILURES:
