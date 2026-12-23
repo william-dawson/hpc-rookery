@@ -5,5 +5,4 @@ public hostname. If the agent runs on an Octopus front end, use
 
 An account override is optional because Slurm supplies each user's
 `DefaultAccount`. Only configure `defaults.account` after `get_projects` has
-shown that user's real associations. Docs embeddings use the shared RIKEN
-endpoint when a key is available and otherwise fall back to BM25.
+shown that user's real associations.

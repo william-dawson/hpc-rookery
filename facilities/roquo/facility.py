@@ -37,8 +37,6 @@ FACILITY = config.register_facility(
                 "QOS-tiered wall times.",
     default_host="login.roquo.qc.r-ccs.riken.jp",
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",
-    embed_model="bge-m3:567m",
     docs_cite_url="",
     config_example={
         "ssh": {"host": "<your-username>@login.roquo.qc.r-ccs.riken.jp"},

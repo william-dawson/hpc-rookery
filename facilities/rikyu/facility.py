@@ -38,8 +38,6 @@ FACILITY = config.register_facility(
                  "partition), Slurm with accounting, job-total GPU request.",
     default_host="login.rikyu.r-ccs.riken.jp",
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",  # shared RIKEN R-CCS endpoint
-    embed_model="bge-m3:567m",
     docs_cite_url="",  # RIKYU is in Early Access; leave blank per PORTING.md
     config_example={"ssh": {"host": "rikyu"}},
     setup_help=(

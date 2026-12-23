@@ -44,12 +44,6 @@ FACILITY = config.register_facility(
                  "connection.",
     default_host="crux",
     data_dir=Path(__file__).parent / "data",
-    # No ALCF embedding endpoint has been verified. Keyword (BM25) search is
-    # the deliberate default until a real endpoint exists — same choice
-    # Miyabi made, and it avoids the stale-embeddings drift the R-CCS Cloud
-    # review flagged.
-    embed_base_url="",
-    embed_model="",
     # ALCF's user guides are a stable, public, version-controlled site
     # (github.com/argonne-lcf/user-guides); PORTING.md §3's "genuinely
     # stable and worth pointing at" case.

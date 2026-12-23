@@ -43,8 +43,6 @@ FACILITY = config.register_facility(
                  "job-total GPU request with always-explicit --nodes.",
     default_host="rccs-cloud",
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",  # shared RIKEN R-CCS endpoint
-    embed_model="bge-m3:567m",
     docs_cite_url="",  # the guide is our own words; no live site we're confident to cite
     # Both kept verbatim from the original repo's data/ (that repo's package
     # was named cloud_mcp, not rccs_cloud_mcp, so the filenames don't match

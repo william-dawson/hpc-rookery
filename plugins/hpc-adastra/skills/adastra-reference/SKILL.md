@@ -47,6 +47,5 @@ to retain to project Work or archive them before Scratch purges.
 The docs index is built from this facility's bundled guide
 (`facilities/<dir>/data/`), an original hand-written write-up — never
 re-scraped from a live site. If it goes stale, edit the guide and rebuild:
-`python -m hpc_mcp.ingest adastra` (it falls back to a BM25-only index
-when no embedding key is configured), then commit the regenerated
+`python -m hpc_mcp.ingest adastra`, then commit the regenerated
 `docs_index/`.

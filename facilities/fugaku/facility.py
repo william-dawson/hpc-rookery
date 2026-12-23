@@ -41,8 +41,6 @@ FACILITY = config.register_facility(
                  "on every job.",
     default_host="fugaku",
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",  # shared RIKEN R-CCS endpoint
-    embed_model="bge-m3:567m",
     docs_cite_url="",  # no confirmed-stable public URL to cite
     config_example={
         "ssh": {"host": "fugaku"},

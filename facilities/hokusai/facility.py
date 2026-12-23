@@ -39,8 +39,6 @@ FACILITY = config.register_facility(
                  "GPU subsystems). Requires a project account on every job.",
     default_host="hokusai",
     data_dir=Path(__file__).parent / "data",
-    embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",  # shared RIKEN R-CCS endpoint
-    embed_model="bge-m3:567m",
     docs_cite_url="",  # the HBW2 portal is auth-gated, not a stable public docs URL
     config_example={
         "ssh": {"host": "hokusai"},

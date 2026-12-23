@@ -26,5 +26,5 @@ and `{{ENV_PREFIX}}_CONFIG` override the file.
 ## What a healthy check looks like
 
 `hpc-doctor {{SLUG}}` should read `✓` throughout except embedding, which reads
-`!` rather than `✗`: no shared embedding endpoint is configured for Irene, so
-docs search runs on BM25 keyword matching. That is expected, not a fault.
+`!` rather than `✗` until the user sets an embedding endpoint. That is
+expected, not a fault.
