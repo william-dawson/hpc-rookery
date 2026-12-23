@@ -62,9 +62,7 @@ user's public key in the TSUBAME portal, then configure an SSH alias named
 
 Set `defaults.group` only to a group returned by
 `get_projects(facility="tsubame")`; `TSUBAME_GROUP` overrides it. An omitted
-group is meaningful and selects the strictly limited free trial. TSUBAME ships
-no embedding endpoint: the doctor's embedding line reads `!` and docs search
-uses keywords until the user sets one.
+group is meaningful and selects the strictly limited free trial.
 
    - **Running the agent session directly on this facility's own
      front-end/login node** (not a personal laptop)? Use

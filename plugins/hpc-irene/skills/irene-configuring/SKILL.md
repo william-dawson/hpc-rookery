@@ -89,8 +89,8 @@ and `IRENE_CONFIG` override the file.
 ## What a healthy check looks like
 
 `hpc-doctor irene` should read `✓` throughout except embedding, which reads
-`!` rather than `✗`: Irene ships no embedding endpoint, so docs search uses
-keyword matching until the user sets one. That is expected, not a fault.
+`!` rather than `✗` until the user sets an embedding endpoint. That is
+expected, not a fault.
 
    - **Running the agent session directly on this facility's own
      front-end/login node** (not a personal laptop)? Use
