@@ -23,6 +23,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import traceback
 from dataclasses import replace
 from unittest.mock import patch
@@ -97,7 +98,7 @@ def check_embedding_store() -> None:
             ({"dimension": 16}, ["vector size changed from 8 to 16"]),
             ({"dimension": 0}, []),
             ({"format": vectors.FORMAT + 1, "model": "m2"},
-             ["the stored index has an older format"]),
+             ["the stored index has a different format"]),
         ]
         for change, expected in cases:
             got = vectors.describe_changes(stored, replace(stored, **change))
@@ -115,14 +116,15 @@ def check_embedding_store() -> None:
         assert vectors.guide_hash(chunks) != vectors.guide_hash(moved)
         assert vectors.guide_hash(chunks) != vectors.guide_hash(chunks[::-1])
 
-    key = "sk-conformance-secret"
+    secret = "sk-conformance-secret"  # what an HTTP library might quote
     guide = [{"breadcrumb": f"Guide > {i}", "text": f"section {i}"} for i in range(70)]
 
     class Stub:
         """An endpoint: one vector per text, a different one for each model."""
 
-        def __init__(self, model="m1", base_url="https://a/v1", api_key=key):
-            self.model, self.base_url, self.api_key = model, base_url, api_key
+        def __init__(self, model="m1", base_url="https://a/v1"):
+            self.model, self.base_url = model, base_url
+            self.key_name = "CONFORMANCE_KEY_VAR"
             self.weights = model  # changed alone, it is a swapped model
             self.size = 8
             self.error = None
@@ -224,13 +226,14 @@ def check_embedding_store() -> None:
                               "no longer match the stored ones]"), notice
             assert hits[0]["score"] > 0.99, "searched with the old vectors"
 
-    def older_format_rebuilds():
-        with home():
-            with patch.object(vectors, "FORMAT", vectors.FORMAT - 1):
-                search(Stub())
-            why = "the stored index has an older format"
-            assert state(Stub()) == f"rebuild: {why}"
-            assert search(Stub())[1] == f"[docs_index: rebuilt; {why}]"
+    def other_format_rebuilds():
+        why = "the stored index has a different format"
+        for other in (vectors.FORMAT - 1, vectors.FORMAT + 1):
+            with home():
+                with patch.object(vectors, "FORMAT", other):
+                    search(Stub())
+                assert state(Stub()) == f"rebuild: {why}"
+                assert search(Stub())[1] == f"[docs_index: rebuilt; {why}]"
 
     def corrupt_file_rebuilds():
         def nan_vectors(path):
@@ -299,7 +302,7 @@ def check_embedding_store() -> None:
             now[0] += 299
             assert unavailable(client, store).reason == reason
             assert len(client.requests) == 1, "retried during the pause"
-            for name, value in [("api_key", "other"), ("model", "m2"),
+            for name, value in [("key_name", "OTHER_VAR"), ("model", "m2"),
                                 ("base_url", "https://b/v1")]:
                 before = len(client.requests)
                 setattr(client, name, value)
@@ -312,19 +315,19 @@ def check_embedding_store() -> None:
     def reasons_name_a_category_only():
         httpx = vectors.httpx
         request = httpx.Request("POST", "https://a/v1/embeddings")
-        secret = f"Illegal header value b'Bearer {key}'"
+        quoted = f"Illegal header value b'Bearer {secret}'"
         errors = [
-            (httpx.ConnectError(secret), "cannot connect to"),
-            (httpx.LocalProtocolError(secret), "cannot connect to"),
-            (httpx.InvalidURL(secret), "cannot connect to"),
-            (UnicodeEncodeError("ascii", key + "é", 0, 1, secret), "cannot connect to"),
-            (httpx.ConnectTimeout(secret), "timed out"),
-            (httpx.ReadTimeout(secret), "timed out"),
-            (httpx.HTTPStatusError(secret, request=request,
+            (httpx.ConnectError(quoted), "cannot connect to"),
+            (httpx.LocalProtocolError(quoted), "cannot connect to"),
+            (httpx.InvalidURL(quoted), "cannot connect to"),
+            (UnicodeEncodeError("ascii", secret + "é", 0, 1, quoted), "cannot connect to"),
+            (httpx.ConnectTimeout(quoted), "timed out"),
+            (httpx.ReadTimeout(quoted), "timed out"),
+            (httpx.HTTPStatusError(quoted, request=request,
                                    response=httpx.Response(401)), "answered HTTP 401"),
-            (json.JSONDecodeError(secret, key, 0), "unusable answer"),
-            (KeyError(key), "unusable answer"),
-            (RuntimeError(secret), "request to the embedding endpoint failed"),
+            (json.JSONDecodeError(quoted, secret, 0), "unusable answer"),
+            (KeyError(secret), "unusable answer"),
+            (RuntimeError(quoted), "request to the embedding endpoint failed"),
         ]
         for error, category in errors:
             with home():
@@ -332,7 +335,7 @@ def check_embedding_store() -> None:
                 client.error = error
                 caught = unavailable(client)
                 assert category in str(caught), f"{error!r}: {caught}"
-                assert key not in str(caught) + repr(caught), str(caught)
+                assert secret not in str(caught) + repr(caught), str(caught)
                 assert caught.__context__ is None and caught.__cause__ is None, \
                     f"{error!r} is still attached"
                 assert vectors.describe_error(error) == caught.reason
@@ -357,26 +360,53 @@ def check_embedding_store() -> None:
                 assert "unusable answer" in unavailable(client).reason, label
                 assert not vectors.store_path("conf").exists(), label
 
-    def key_stays_out_of_the_file():
+    def variable_name_stays_out_of_the_file():
         with home():
-            search(Stub())
+            client = Stub()
+            search(client)
             with vectors.np.load(vectors.store_path("conf")) as data:
                 assert sorted(data.files) == ["stamp", "vectors"]
-                assert key not in str(data["stamp"])
+                assert client.key_name not in str(data["stamp"])
+
+    def two_first_queries_build_once():
+        # Holds the first build open long enough for an unlocked second thread
+        # to start its own; with the lock the wait just times out.
+        meet = threading.Barrier(2, timeout=0.2)
+
+        class Slow(Stub):
+            def embed(self, texts):
+                if len(texts) > 1:
+                    with contextlib.suppress(threading.BrokenBarrierError):
+                        meet.wait()
+                return super().embed(texts)
+
+        with home():
+            client = Slow()
+            store = vectors.VectorStore("conf", guide)
+            threads = [threading.Thread(target=search, args=(client,),
+                                        kwargs={"store": store}) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10)
+            sizes = sorted(len(r) for r in client.requests)
+            assert sizes == [1, 7, 32, 32], sizes
 
     for label, fn in [
         ("created on first search, reused by the next session", created_then_reused),
         ("endpoint, model and guide changes rebuild", each_cause_rebuilds),
         ("a new vector size rebuilds", new_vector_size_rebuilds),
         ("a model swapped under the same name rebuilds", swapped_model_rebuilds),
-        ("an older format rebuilds", older_format_rebuilds),
+        ("a different format rebuilds", other_format_rebuilds),
         ("a corrupt file rebuilds", corrupt_file_rebuilds),
         ("a failed rebuild keeps the old file", failed_rebuild_keeps_the_old_file),
         ("an unwritable folder still searches", unwritable_folder_still_searches),
         ("a failure pauses retries until something changes", failures_pause_before_a_retry),
         ("reasons name a category and carry no exception", reasons_name_a_category_only),
         ("bad answers are refused", bad_answers_are_refused),
-        ("the key never reaches the file", key_stays_out_of_the_file),
+        ("the variable name never reaches the file",
+         variable_name_stays_out_of_the_file),
+        ("two first searches build the store once", two_first_queries_build_once),
     ]:
         check(f"embedding store: {label}", fn)
     check("embedding store: each stamp field is compared", each_field_is_compared)

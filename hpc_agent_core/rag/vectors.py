@@ -51,7 +51,7 @@ def describe_changes(stored: Stamp, expected: Stamp) -> list[str]:
     """Why vectors stamped `stored` cannot serve `expected`; empty if they can."""
     if stored.format != expected.format:
         # The other fields may not mean the same thing across formats.
-        return ["the stored index has an older format"]
+        return ["the stored index has a different format"]
     changes = []
     if stored.base_url != expected.base_url:
         changes.append(f"endpoint changed from {stored.base_url} to {expected.base_url}")
@@ -191,7 +191,7 @@ class VectorStore:
 
     def query(self, text: str, top_k: int, client) -> tuple[list[dict], str]:
         """(hits, notice) for `text`; the notice is empty when nothing changed."""
-        attempt = (client.base_url, client.model, client.api_key)
+        attempt = (client.base_url, client.model, client.key_name)
         with self._lock:
             failed_at, reason = self._failures.get(attempt, (None, ""))
             if failed_at is not None and _clock() - failed_at < RETRY_SECONDS:
