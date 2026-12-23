@@ -1,27 +1,28 @@
-"""On-disk index of documentation chunks, with vector and keyword search.
+"""Search over a facility's packaged documentation chunks.
 
-The index directory contains:
-  chunks.json     — list of {id, breadcrumb, url, text}
-  embeddings.npy  — float32 matrix aligned with chunks.json (optional)
+The index directory holds chunks.json, a list of {id, breadcrumb, url, text}.
 
-Vector search is used when both the embeddings file and the embedding
-endpoint are available; otherwise queries fall back to BM25 keyword search,
-so the docs server works without access to the serving infrastructure.
+Vector search uses the endpoint the user's settings name, with vectors built on
+their machine (see vectors.py). Whenever that is not possible, queries fall back
+to BM25 keyword search and say why, so the docs server works without any
+serving infrastructure.
 """
 import json
 import math
 import re
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
+from hpc_agent_core.config import EmbedSettings
+from hpc_agent_core.rag.embed import get_client
+from hpc_agent_core.rag.vectors import VectorStore, VectorsUnavailable, chunk_text
 
 
-def chunk_text(chunk: dict) -> str:
-    """The searchable text of a chunk — shared by the BM25 corpus and the
-    embedding pipeline (ingest.py) so the two retrieval paths index the
-    same representation."""
-    return chunk["breadcrumb"] + "\n" + chunk["text"]
+@dataclass(frozen=True)
+class SearchResult:
+    hits: list[dict]  # chunks with 'score' and 'method' added
+    notice: str = ""  # a bracketed line for the agent; empty if nothing to tell
 
 
 def _tokenize(text: str) -> list[str]:
@@ -59,45 +60,29 @@ class _BM25:
 
 
 class DocsIndex:
-    def __init__(self, index_dir: Path, embed_client=None):
-        """embed_client is this facility's EmbeddingClient (from
-        rag.embed.get_client(facility)), or your own subclass if a facility's
-        serving stack speaks a different embed() dialect. Only read when
-        embeddings.npy is present, so passing None costs nothing for a
-        BM25-only index — but then vector search silently falls back to BM25
-        rather than raising, so pass a real client whenever one is available.
-        """
+    def __init__(self, index_dir: Path, slug: str):
         self.index_dir = Path(index_dir)
-        self._embed_client = embed_client
         with open(self.index_dir / "chunks.json") as f:
             self.chunks: list[dict] = json.load(f)
         self._bm25 = _BM25([chunk_text(c) for c in self.chunks])
-        self._embeddings = None
-        emb_path = self.index_dir / "embeddings.npy"
-        if emb_path.exists():
-            matrix = np.load(emb_path).astype("float32")
-            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-            self._embeddings = matrix / np.maximum(norms, 1e-12)
+        try:
+            self._vectors = VectorStore(slug, self.chunks)
+        except Exception:  # no home directory: reading and keywords still work
+            self._vectors = None
 
-    def search(self, query: str, top_k: int = 5, embed_client=None) -> list[dict]:
-        """Return the top_k chunks with a 'score' and 'method' field added."""
-        client = embed_client if embed_client is not None else self._embed_client
-        if self._embeddings is not None and client is not None:
+    def search(self, query: str, top_k: int, settings: EmbedSettings) -> SearchResult:
+        """The top_k chunks, by vectors if `settings` allows, else by keywords."""
+        top_k = max(top_k, 0)  # a negative slice would return nearly everything
+        reason = settings.problem
+        if not reason:
             try:
-                return self._vector_search(query, top_k, client)
-            except Exception:
-                pass  # endpoint down — degrade to keyword search
-        return self._keyword_search(query, top_k)
-
-    def _vector_search(self, query: str, top_k: int, client) -> list[dict]:
-        q = np.asarray(client.embed([query])[0], dtype="float32")
-        q = q / max(float(np.linalg.norm(q)), 1e-12)
-        scores = self._embeddings @ q
-        order = np.argsort(-scores)[:top_k]
-        return [
-            {**self.chunks[i], "score": float(scores[i]), "method": "vector"}
-            for i in order
-        ]
+                return SearchResult(*self._vectors.query(query, top_k, get_client(settings)))
+            except VectorsUnavailable as exc:
+                reason = exc.reason
+            except Exception:  # embeddings must never fail a search
+                reason = "vector search failed"
+        return SearchResult(self._keyword_search(query, top_k),
+                            f"[search_method: bm25; {reason}]")
 
     def _keyword_search(self, query: str, top_k: int) -> list[dict]:
         scores = self._bm25.score(query)

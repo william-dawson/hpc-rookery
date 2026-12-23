@@ -16,7 +16,10 @@ belongs in tests/live_smoke.py instead.
 """
 import contextlib
 import hashlib
+import http.server
+import io
 import json
+import logging
 import os
 import pathlib
 import shlex
@@ -312,7 +315,9 @@ def check_embedding_store() -> None:
             client.error = vectors.httpx.ConnectError("refused")
             reason = unavailable(client, store).reason
             now[0] += 299
-            assert unavailable(client, store).reason == reason
+            assert unavailable(client, store).reason == (
+                f"{reason}; the endpoint was not tried again, and will be after "
+                "at most 5 minutes")
             assert len(client.requests) == 1, "retried during the pause"
             for name, value in [("key_name", "OTHER_VAR"), ("model", "m2"),
                                 ("base_url", "https://b/v1")]:
@@ -330,9 +335,10 @@ def check_embedding_store() -> None:
         quoted = f"Illegal header value b'Bearer {secret}'"
         errors = [
             (httpx.ConnectError(quoted), "cannot connect to"),
-            (httpx.LocalProtocolError(quoted), "cannot connect to"),
-            (httpx.InvalidURL(quoted), "cannot connect to"),
-            (UnicodeEncodeError("ascii", secret + "é", 0, 1, quoted), "cannot connect to"),
+            (httpx.LocalProtocolError(quoted), "value of the key variable"),
+            (httpx.InvalidURL(quoted), "address and proxy settings"),
+            (UnicodeEncodeError("ascii", secret + "é", 0, 1, quoted),
+             "value of the key variable"),
             (httpx.ConnectTimeout(quoted), "timed out"),
             (httpx.ReadTimeout(quoted), "timed out"),
             (httpx.HTTPStatusError(quoted, request=request,
@@ -1822,7 +1828,8 @@ def check_facility(slug: str) -> None:
             # Packaged index: searching a guide is how an agent answers
             # "what partitions does this machine have" before SSH exists.
             index = docs_server._index(slug)
-            hits = index.search("storage quota partition", top_k=2)
+            no_endpoint = config.EmbedSettings(problem="not used here")
+            hits = index.search("storage quota partition", 2, no_endpoint).hits
             assert hits, f"{slug}: docs search returned nothing unconfigured"
             sections = index.chunks
             assert sections, f"{slug}: no doc sections unconfigured"
@@ -2497,27 +2504,6 @@ def check_repo() -> None:
                 raise AssertionError(
                     "a failed read was masked as 'project has no points'")
 
-    def docs_embedding_client_is_not_cached():
-        from hpc_agent_core.docs_server import _index
-
-        index = _index("rikyu")
-        assert index._embed_client is None, (
-            "the cached docs index captured an embedding client/API key"
-        )
-        token = object()
-        # search() only reaches the vector path when embeddings are loaded.
-        # A facility may legitimately ship BM25-only (no embeddings.npy, e.g.
-        # after a guide edit made while the embedding endpoint was down), so
-        # stand in a matrix rather than depending on what happens to be
-        # committed — the invariant under test is that the client is passed
-        # per call and never cached on the index.
-        import numpy as _np
-        with patch.object(index, "_embeddings",
-                          _np.zeros((len(index.chunks), 4), dtype="float32")), \
-                patch.object(index, "_vector_search", return_value=[]) as vector:
-            index.search("anything", embed_client=token)
-        vector.assert_called_once_with("anything", 5, token)
-
     def ssh_multiplexing_detection_is_advisory_and_uses_resolved_config():
         """Doctor must inspect local OpenSSH config without connecting."""
         from hpc_agent_core.doctor import check_ssh_multiplexing
@@ -2684,36 +2670,38 @@ def check_repo() -> None:
         docs_server.build(docs_mcp)
         assert len(docs_mcp.functions) == 3
 
-        for slug in (f.slug for f in config.list_facilities()):
-            with no_user_config(slug):
-                # Cluster-bound: must refuse with this facility's directions.
-                for func, args in (
-                    (server.fs_ls, (slug,)),
-                    (server.get_projects, (slug,)),
-                ):
-                    try:
-                        func(*args)
-                    except RuntimeError as exc:
-                        text = str(exc)
-                        assert "not configured yet" in text
-                        assert f"{slug}-configuring" in text
-                    else:
-                        raise AssertionError(
-                            f"{func.__name__} bypassed the config guard")
+        # The docs tools read embedding settings: keep the developer's own out.
+        with _embedding_machine():
+            for slug in (f.slug for f in config.list_facilities()):
+                with no_user_config(slug):
+                    # Cluster-bound: must refuse with this facility's directions.
+                    for func, args in (
+                        (server.fs_ls, (slug,)),
+                        (server.get_projects, (slug,)),
+                    ):
+                        try:
+                            func(*args)
+                        except RuntimeError as exc:
+                            text = str(exc)
+                            assert "not configured yet" in text
+                            assert f"{slug}-configuring" in text
+                        else:
+                            raise AssertionError(
+                                f"{func.__name__} bypassed the config guard")
 
-                # Packaged data / local only: must answer anyway. The docs
-                # tools are included here because gating them is the exact
-                # regression this check now guards against.
-                assert server.get_facility(slug)
-                for func, args in (
-                    (docs_mcp.functions[0], (slug, "queues")),
-                    (docs_mcp.functions[1], (slug,)),
-                ):
-                    out = func(*args)
-                    assert out and out.strip(), (
-                        f"{func.__name__} returned nothing for {slug} "
-                        "without user config"
-                    )
+                    # Packaged data / local only: must answer anyway. The docs
+                    # tools are included here because gating them is the exact
+                    # regression this check now guards against.
+                    assert server.get_facility(slug)
+                    for func, args in (
+                        (docs_mcp.functions[0], (slug, "queues")),
+                        (docs_mcp.functions[1], (slug,)),
+                    ):
+                        out = func(*args)
+                        assert out and out.strip(), (
+                            f"{func.__name__} returned nothing for {slug} "
+                            "without user config"
+                        )
 
     def tool_schemas_have_no_local_ref_indirection():
         """pydantic emits model-typed parameters as {"$ref": "#/$defs/X"}
@@ -2806,8 +2794,6 @@ def check_repo() -> None:
           fugaku_update_quotes_duration_as_one_argument)
     check("Fugaku PJM accounting exposes groups and points",
           fugaku_pjm_accounting_exposes_groups_and_points)
-    check("docs embedding credentials are refreshed per search",
-          docs_embedding_client_is_not_cached)
     check("SSH multiplexing is detected without opening a connection",
           ssh_multiplexing_detection_is_advisory_and_uses_resolved_config)
     check("a broken facility cannot deny the server", a_broken_facility_cannot_deny_the_server)
@@ -2946,6 +2932,7 @@ def check_embedding_settings() -> None:
                 assert all(f'"{n}"' in got.problem for n in
                            ("embed_base_url", "embed_model", "embed_api_key_name")), got
                 assert secret not in repr(got) and "embed_url" not in got.problem, got
+                assert "name of an environment variable" in got.problem, got
         for block in ('{}', '{"embedding": null}', {}, {"api_key": None}):
             got = settings(block=block, shared=user)
             assert got.source.endswith("embedding.json") and not got.problem, (block, got)
@@ -3049,12 +3036,418 @@ def check_embedding_settings() -> None:
         check(f"embedding settings: {rule.__name__.replace('_', ' ')}", rule)
 
 
+class _Endpoint:
+    """An OpenAI-style embeddings server on localhost that records requests."""
+
+    def __init__(self):
+        self.seen: list[tuple[str | None, str]] = []  # (Authorization, model)
+        self.status = 200
+        self.location = ""  # sent with the status, for redirects
+        endpoint = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                auth = self.headers.get("Authorization")
+                endpoint.seen.append((auth, body["model"]))
+                data = [{"index": i, "embedding": [
+                    b - 127.5 for b in hashlib.sha256(t.encode()).digest()[:8]]}
+                    for i, t in enumerate(body["input"])]
+                # A refusal that quotes the header, as some servers do.
+                answer = {"data": data} if endpoint.status == 200 else {"error": auth}
+                payload = json.dumps(answer).encode()
+                self.send_response(endpoint.status)
+                if endpoint.location:
+                    self.send_header("Location", endpoint.location)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/v1"
+        threading.Thread(target=self.server.serve_forever, args=(0.05,),
+                         daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@contextlib.contextmanager
+def _embedding_machine(shared=None, env=None):
+    """An empty HOME and environment, a local endpoint and no cached index.
+    `shared(url)` gives the content of embedding.json."""
+    from hpc_agent_core import docs_server
+    endpoint = _Endpoint()
+    try:
+        with tempfile.TemporaryDirectory() as home, patch.dict(
+                os.environ, {"HOME": home, "USERPROFILE": home, "NO_PROXY": "*",
+                             **(env or {})}, clear=True):
+            directory = pathlib.Path(home, ".hpc-agent")
+            directory.mkdir()
+
+            def write(content):
+                (directory / "embedding.json").write_text(json.dumps(content))
+
+            if shared:
+                write(shared(endpoint.url))
+            docs_server._index.cache_clear()
+            try:
+                yield endpoint, write
+            finally:
+                docs_server._index.cache_clear()
+    finally:
+        endpoint.close()
+
+
+def check_embedding_search() -> None:
+    print("\n=== embedding search ===")
+    from hpc_agent_core import docs_server
+    from hpc_agent_core.rag.vectors import VectorStore
+
+    functions = []
+
+    class RecordingMCP:
+        def tool(self):
+            return lambda f: functions.append(f) or f
+
+    docs_server.build(RecordingMCP())
+    search_docs = functions[0]
+    secret = "sk-search-secret"
+    nothing = "No matching documentation sections found."
+
+    def block(model="m1", name="MY_KEY", url=None):
+        def content(local):
+            extra = {"embed_api_key_name": name} if name else {}
+            return {"embed_base_url": url or local, "embed_model": model, **extra}
+        return content
+
+    def search(query="storage quota", top_k=2, slug="crux"):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            answer = search_docs(slug, query, top_k)
+        assert not out.getvalue(), f"wrote to stdout: {out.getvalue()!r}"
+        assert secret not in answer, answer
+        return answer
+
+    def created_then_silent():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+            count = len(docs_server._index("crux").chunks)
+            first = search()
+            assert first.startswith(
+                f"[docs_index: created for the first time, {count} sections, "
+                "model m1]\n\n## "), first[:200]
+            assert search().startswith("## "), "a reused store was announced"
+            assert {auth for auth, _ in endpoint.seen} == {f"Bearer {secret}"}
+
+    def settings_are_read_on_every_search():
+        env = {"MY_KEY": "first", "OTHER_KEY": "other"}
+        with _embedding_machine(block(), env) as (endpoint, write):
+            search()
+            index = docs_server._index("crux")
+
+            def sent():
+                search()
+                return endpoint.seen[-1][0]
+
+            os.environ["MY_KEY"] = "rotated"
+            assert sent() == "Bearer rotated"
+            write(block(name="OTHER_KEY")(endpoint.url))
+            assert sent() == "Bearer other"
+            write(block(name=None)(endpoint.url))
+            assert sent() is None, "a key was sent with none configured"
+            write(block("m2")(endpoint.url))
+            assert search().startswith(
+                "[docs_index: rebuilt; model changed from m1 to m2]\n\n")
+            assert docs_server._index("crux") is index, "the index was rebuilt"
+
+    def a_problem_sends_nothing():
+        with _embedding_machine(block(), {}) as (endpoint, _):
+            problem = config.embed_settings("crux").problem
+            got = search()
+            assert problem and got.startswith(f"[search_method: bm25; {problem}]\n\n## "), got[:300]
+            assert search("zzzzqqqq") == f"[search_method: bm25; {problem}]\n\n{nothing}"
+            assert not endpoint.seen
+
+    def failures_fall_back_and_name_a_category():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+            endpoint.status = 401
+            got = search()
+            assert got.startswith("[search_method: bm25; the embedding endpoint "
+                                  "answered HTTP 401]\n\n## "), got[:200]
+        # httpx refuses this header value and quotes it in its exception.
+        with _embedding_machine(block(), {"MY_KEY": secret + "\n"}):
+            assert search().startswith(
+                "[search_method: bm25; the request could not be sent: check the "
+                "value of the key variable]")
+
+    def unexpected_errors_fall_back():
+        with _embedding_machine(block(), {"MY_KEY": secret}):
+            with patch.object(VectorStore, "query", side_effect=RuntimeError(secret)):
+                got = search()
+            assert got.startswith("[search_method: bm25; vector search failed]\n\n## "), got[:200]
+
+    def negative_top_k_returns_nothing():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+            search()
+            assert search(top_k=-1) == nothing
+            endpoint.status = 500
+            got = search(top_k=-1)
+            assert got.startswith("[search_method: bm25; ") and got.endswith(nothing), got[:200]
+
+    def client_holds_no_key():
+        from hpc_agent_core.rag.embed import get_client
+        with _embedding_machine(block(), {"MY_KEY": secret}):
+            client = get_client(config.embed_settings("crux"))
+            client.embed(["x"])
+            assert client.key_name == "MY_KEY"
+            assert secret not in repr(vars(client)) + repr(client)
+
+    def the_key_is_left_nowhere():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                search()
+                endpoint.status = 500
+                search()
+            assert secret not in err.getvalue(), "printed to stderr"
+            for path in pathlib.Path(os.environ["HOME"]).rglob("*"):
+                if path.is_file():
+                    data = path.read_bytes()
+                    for encoding in ("utf-8", "utf-32-le"):  # numpy text is UTF-32
+                        assert secret.encode(encoding) not in data, path
+
+    def debug_logging_never_shows_the_key():
+        root = logging.getLogger()
+        log = io.StringIO()
+        handler = logging.StreamHandler(log)
+        level = root.level
+        root.addHandler(handler)
+        root.setLevel(logging.DEBUG)
+        try:
+            for value in (secret, secret + "\n"):  # sent, and refused by httpx
+                with _embedding_machine(block(), {"MY_KEY": value}):
+                    search()
+        finally:
+            root.removeHandler(handler)
+            root.setLevel(level)
+        assert secret not in log.getvalue(), "logged"
+
+    def a_loopback_request_skips_the_proxy():
+        proxy = _Endpoint()
+        try:
+            env = {"MY_KEY": secret, "HTTP_PROXY": proxy.url, "NO_PROXY": ""}
+            with _embedding_machine(block(), env) as (endpoint, write):
+                search()
+                assert endpoint.seen and not proxy.seen, "a local key left by proxy"
+                # Other hosts still need the user's proxy.
+                write(block()("http://embed.invalid/v1"))
+                search()
+                assert proxy.seen, "the proxy is ignored for a remote endpoint"
+        finally:
+            proxy.close()
+
+    def a_redirect_is_not_followed():
+        other = _Endpoint()
+        try:
+            with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+                endpoint.status, endpoint.location = 307, f"{other.url}/embeddings"
+                assert "answered HTTP 307" in search()
+                assert not other.seen, "followed the redirect"
+        finally:
+            other.close()
+
+    def unsendable_requests_do_not_blame_the_endpoint():
+        key_value = "check the value of the key variable"
+        address = "check the endpoint address and proxy settings"
+        remote = "http://embed.invalid/v1"
+        cases = [
+            (None, {"MY_KEY": secret + "é"}, key_value),
+            ("http://a..b/v1", {}, address),
+            ("http://xn--/v1", {}, address),
+            (remote, {"HTTP_PROXY": "junk://[", "NO_PROXY": ""}, address),
+            (remote, {"HTTP_PROXY": "http://h:port", "NO_PROXY": ""}, address),
+        ]
+        for url, env, advice in cases:
+            with _embedding_machine(block(url=url), {"MY_KEY": secret, **env}):
+                got = search()
+                assert got.startswith("[search_method: bm25; the request could not "
+                                      f"be sent: {advice}]"), (url, env, got[:200])
+
+    def a_rebuild_without_a_file_is_not_a_first_time():
+        for lose in ("unwritable", "deleted"):
+            with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, write):
+                folder = pathlib.Path(os.environ["HOME"], ".hpc-agent", "docs_index")
+                if lose == "unwritable":
+                    folder.write_text("a file where the folder should be")
+                search()
+                if lose == "deleted":
+                    (folder / "crux.npz").unlink()
+                write(block("m2")(endpoint.url))
+                got = search()
+                assert got.startswith("[docs_index: rebuilt; model changed from "
+                                      "m1 to m2"), (lose, got[:200])
+
+    def ingest_writes_sections_and_old_vectors_are_ignored():
+        from hpc_agent_core.rag.ingest import build_index
+        from hpc_agent_core.rag.store import DocsIndex
+        with _embedding_machine(), tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp, "index")
+            with contextlib.redirect_stdout(io.StringIO()):
+                build_index("crux", config.docs_source("crux"), out)
+            assert [p.name for p in out.iterdir()] == ["chunks.json"]
+            (out / "embeddings.npy").write_bytes(b"left over in a fork")
+            index = DocsIndex(out, "crux")
+            settings = config.EmbedSettings(problem="none")
+            assert index.search("queue", 1, settings).hits
+
+    for label, fn in [
+        ("a new store is announced once", created_then_silent),
+        ("settings and key are read on every search", settings_are_read_on_every_search),
+        ("a settings problem is the reason and nothing is sent", a_problem_sends_nothing),
+        ("endpoint failures fall back with their category", failures_fall_back_and_name_a_category),
+        ("any other vector error falls back without its text", unexpected_errors_fall_back),
+        ("a negative top_k returns no section", negative_top_k_returns_nothing),
+        ("the client keeps the variable name only", client_holds_no_key),
+        ("the key is in no file and not on stderr", the_key_is_left_nowhere),
+        ("debug logging never shows the key", debug_logging_never_shows_the_key),
+        ("a loopback request skips the proxy", a_loopback_request_skips_the_proxy),
+        ("a redirect is not followed", a_redirect_is_not_followed),
+        ("an unsendable request does not blame the endpoint",
+         unsendable_requests_do_not_blame_the_endpoint),
+        ("a rebuild without a stored file says what changed",
+         a_rebuild_without_a_file_is_not_a_first_time),
+        ("ingest writes sections only and old vectors are ignored",
+         ingest_writes_sections_and_old_vectors_are_ignored),
+    ]:
+        check(f"embedding search: {label}", fn)
+
+
+def check_embedding_doctor() -> None:
+    print("\n=== embedding doctor ===")
+    from hpc_agent_core import doctor, docs_server
+    from hpc_agent_core.rag.embed import EmbeddingClient
+
+    secret = "sk-doctor-secret"
+
+    def block(model="m1", name="MY_KEY", url=None):
+        def content(local):
+            extra = {"embed_api_key_name": name} if name else {}
+            return {"embed_base_url": url or local, "embed_model": model, **extra}
+        return content
+
+    def run(check_one, slug="crux"):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            passed = check_one(slug)
+        printed = out.getvalue()
+        assert secret not in printed, printed
+        return passed, printed
+
+    def embedding(slug="crux"):
+        return run(doctor.check_embedding, slug)
+
+    def no_endpoint_chosen_is_a_warning():
+        with _embedding_machine() as (endpoint, _):
+            for slug, expected in [("crux", "No embedding endpoint is configured"),
+                                   ("rikyu", "No key for the default")]:
+                passed, printed = embedding(slug)
+                assert passed and printed.startswith(f"{doctor.WARN} embedding: "), printed
+                assert expected in printed, printed
+            assert not endpoint.seen
+
+    def a_wrong_block_fails():
+        for shared, env in [
+                (lambda url: {"api_key": secret}, {}),
+                (lambda url: {}, {}),
+                (block(), {})]:  # the named variable is unset
+            with _embedding_machine(shared, env) as (endpoint, _):
+                passed, printed = embedding()
+                assert not passed, printed
+                assert printed.startswith(f"{doctor.FAIL} embedding: "), printed
+                assert not endpoint.seen
+                assert "as set in this shell" not in printed, printed
+
+    def a_working_endpoint_is_described():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, write):
+            passed, printed = embedding()
+            assert passed and printed.startswith(f"{doctor.OK} embedding: m1 @ {endpoint.url} "), printed
+            for part in ("embedding.json", "key from MY_KEY", "different environment", "dim 8"):
+                assert part in printed, (part, printed)
+            assert doctor.WARN not in printed, "warned about a loopback endpoint"
+            write(block(name=None)(endpoint.url))
+            assert "no key" in embedding()[1]
+
+    def a_failing_probe_names_a_category():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+            endpoint.status = 401
+            passed, printed = embedding()
+            assert not passed and "answered HTTP 401" in printed, printed
+        with _embedding_machine(block(), {"MY_KEY": secret + "\n"}):
+            passed, printed = embedding()
+            assert not passed and "value of the key variable" in printed, printed
+
+    def a_key_over_plain_http_is_warned():
+        cases = [
+            ("http://embed.example/v1", "MY_KEY", True),
+            ("http://10.0.0.1/v1", "MY_KEY", True),
+            ("http://embed.example/v1", None, False),
+            ("https://embed.example/v1", "MY_KEY", False),
+            ("http://localhost:1/v1", "MY_KEY", False),
+            ("http://127.0.0.2/v1", "MY_KEY", False),
+            ("http://[::1]:1/v1", "MY_KEY", False),
+        ]
+        for url, name, warned in cases:
+            with _embedding_machine(block(name=name, url=url), {"MY_KEY": secret}), \
+                    patch.object(EmbeddingClient, "embed", return_value=[[1.0]]):
+                printed = embedding()[1]
+                assert ("unencrypted" in printed) == warned, (url, name, printed)
+
+    def answers_search_would_reject_fail():
+        for answer in ([[0.0, 0.0]], ["text"], ["123"], [[float("nan")]], []):
+            with _embedding_machine(block(), {"MY_KEY": secret}), \
+                    patch.object(EmbeddingClient, "embed", return_value=answer):
+                passed, printed = embedding()
+                assert not passed and "unusable answer" in printed, (answer, printed)
+
+    def the_index_reports_the_next_search():
+        def index():
+            passed, printed = run(doctor.check_docs_index)
+            assert passed and "rag.ingest" not in printed, printed
+            return printed
+
+        with _embedding_machine() as (endpoint, write):
+            count = len(docs_server._index("crux").chunks)
+            assert index() == (f"{doctor.OK} docs index: {count} sections "
+                               "(keyword search only)\n")
+            write(block(name=None)(endpoint.url))
+            assert "(next search: create)" in index()
+            docs_server._index("crux").search("storage", 1, config.embed_settings("crux"))
+            assert "(next search: reuse)" in index()
+            write(block("m2", name=None)(endpoint.url))
+            assert "(next search: rebuild: model changed from m1 to m2)" in index()
+            assert len(endpoint.seen) == 1, "the doctor built or called something"
+
+    for label, fn in [
+        ("no chosen endpoint is a warning", no_endpoint_chosen_is_a_warning),
+        ("a wrong settings block fails", a_wrong_block_fails),
+        ("a working endpoint is described without its key", a_working_endpoint_is_described),
+        ("a failing probe names a category only", a_failing_probe_names_a_category),
+        ("a key over plain http is warned about", a_key_over_plain_http_is_warned),
+        ("an answer search would reject fails", answers_search_would_reject_fail),
+        ("the index says what the next search will do", the_index_reports_the_next_search),
+    ]:
+        check(f"embedding doctor: {label}", fn)
+
+
 def main() -> int:
     check_repo()
     check_embedding_settings()
     for fac in config.list_facilities():
         check_facility(fac.slug)
     check_embedding_store()
+    check_embedding_search()
+    check_embedding_doctor()
 
     print()
     if FAILURES:
