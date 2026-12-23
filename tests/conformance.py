@@ -241,7 +241,13 @@ def check_embedding_store() -> None:
                 rows, stamp = data["vectors"], data["stamp"]
             vectors.np.savez(path, vectors=rows * float("nan"), stamp=stamp)
 
+        def missing_row(path):
+            with vectors.np.load(path) as data:
+                rows, stamp = data["vectors"], data["stamp"]
+            vectors.np.savez(path, vectors=rows[:-1], stamp=stamp)
+
         damages = [
+            missing_row,
             lambda path: path.write_bytes(b"not a zip file"),
             lambda path: path.write_bytes(path.read_bytes()[:200]),
             lambda path: path.write_bytes(b""),
@@ -278,6 +284,12 @@ def check_embedding_store() -> None:
                 _, notice = search(Stub("m2"))
             assert notice.endswith("; the index could not be saved]"), notice
             assert path.read_bytes() == before, "a failed write changed the store"
+            assert list(path.parent.iterdir()) == [path], "temporary file left behind"
+
+            with patch.object(vectors.os, "replace", side_effect=OSError("busy")):
+                _, notice = search(Stub("m2"))
+            assert notice.endswith("; the index could not be saved]"), notice
+            assert path.read_bytes() == before, "a failed rename changed the store"
             assert list(path.parent.iterdir()) == [path], "temporary file left behind"
 
     def unwritable_folder_still_searches():
@@ -392,6 +404,101 @@ def check_embedding_store() -> None:
             sizes = sorted(len(r) for r in client.requests)
             assert sizes == [1, 7, 32, 32], sizes
 
+    def at(cosine):
+        """A unit vector with this cosine to [1, 0]."""
+        return [cosine, (1 - cosine ** 2) ** 0.5]
+
+    def same_model_threshold():
+        for cosine, rebuilt in [(0.999, False), (0.9, True)]:
+            with home():
+                first = Stub()
+                first.answer = lambda texts: [at(1.0) for _ in texts]
+                search(first)
+                client = Stub()
+                # Only section 0, as sent again on load, has moved.
+                client.answer = lambda texts: [
+                    at(cosine if t == vectors.chunk_text(guide[0]) else 1.0)
+                    for t in texts]
+                _, notice = search(client)
+                assert bool(notice) == rebuilt, f"cosine {cosine}: {notice!r}"
+
+    def hits_are_ordered_by_score():
+        four = guide[:4]
+        cosines = {vectors.chunk_text(c): x
+                   for c, x in zip(four, [0.2, 0.9, 0.5, 0.7])}
+        with home():
+            client = Stub()
+            client.answer = lambda texts: [at(cosines.get(t, 1.0)) for t in texts]
+            hits, _ = vectors.VectorStore("conf", four).query("question", 3, client)
+            got = [h["breadcrumb"] for h in hits]
+            assert got == ["Guide > 1", "Guide > 3", "Guide > 2"], got
+
+    def each_slug_has_its_own_store():
+        with home():
+            search(Stub())
+            assert vectors.store_path("conf") != vectors.store_path("other")
+            assert vectors.inspect_store("other", guide, "https://a/v1", "m1") == "create"
+
+    def trailing_slash_is_the_same_endpoint():
+        with home():
+            search(Stub(base_url="https://a/v1/"))
+            for url in ("https://a/v1", "https://a/v1/"):
+                assert state(Stub(base_url=url)) == "reuse", url
+                assert search(Stub(base_url=url))[1] == "", url
+
+    def pickles_are_not_loaded():
+        with home() as tmp:
+            search(Stub())
+            path = vectors.store_path("conf")
+            marker = tmp / "unpickled"
+
+            class Payload:
+                def __reduce__(self):
+                    return os.mkdir, (str(marker),)
+
+            with vectors.np.load(path) as data:
+                stamp = data["stamp"]
+            vectors.np.savez(path, vectors=vectors.np.array([Payload()], dtype=object),
+                             stamp=stamp)
+            search(Stub())
+            assert not marker.exists(), "the store file ran code"
+
+    def empty_guide_does_nothing():
+        with home() as tmp:
+            client = Stub()
+            for _ in range(2):  # a second session found the first one's file
+                store = vectors.VectorStore("conf", [])
+                assert store.query("question", 2, client) == ([], "")
+            assert vectors.inspect_store("conf", [], "https://a/v1", "m1") \
+                == "nothing to index"
+            assert not client.requests and not list(tmp.iterdir())
+
+    def only_some_failures_pause():
+        httpx = vectors.httpx
+        request = httpx.Request("POST", "https://a/v1/embeddings")
+        statuses = {400: False, 413: False, 422: False,
+                    401: True, 404: True, 429: True, 500: True}
+        for status, pauses in statuses.items():
+            with home():
+                store = vectors.VectorStore("conf", guide)
+                client = Stub()
+                client.error = httpx.HTTPStatusError(
+                    "no", request=request, response=httpx.Response(status))
+                assert f"HTTP {status}" in unavailable(client, store).reason
+                client.error = None
+                try:
+                    search(client, store=store)
+                except vectors.VectorsUnavailable:
+                    assert pauses, f"HTTP {status} paused the next search"
+                else:
+                    assert not pauses, f"HTTP {status} did not pause"
+
+    def unencodable_query_is_still_sent():
+        with home():
+            client = Stub()
+            hits, _ = vectors.VectorStore("conf", guide).query("a \udcff b", 2, client)
+            assert hits and client.requests[-1][-1] == "a ? b", client.requests[-1][-1]
+
     for label, fn in [
         ("created on first search, reused by the next session", created_then_reused),
         ("endpoint, model and guide changes rebuild", each_cause_rebuilds),
@@ -407,6 +514,14 @@ def check_embedding_store() -> None:
         ("the variable name never reaches the file",
          variable_name_stays_out_of_the_file),
         ("two first searches build the store once", two_first_queries_build_once),
+        ("the same-model check separates 0.999 from 0.9", same_model_threshold),
+        ("hits come best first", hits_are_ordered_by_score),
+        ("each facility has its own store", each_slug_has_its_own_store),
+        ("a trailing slash is the same endpoint", trailing_slash_is_the_same_endpoint),
+        ("a pickled array is never loaded", pickles_are_not_loaded),
+        ("an empty guide sends and writes nothing", empty_guide_does_nothing),
+        ("a refused query does not pause the next", only_some_failures_pause),
+        ("an unencodable query is still sent", unencodable_query_is_still_sent),
     ]:
         check(f"embedding store: {label}", fn)
     check("embedding store: each stamp field is compared", each_field_is_compared)

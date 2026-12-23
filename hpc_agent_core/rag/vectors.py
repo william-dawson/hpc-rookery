@@ -25,6 +25,8 @@ BATCH = 32
 RETRY_SECONDS = 300
 # Below this, the model behind a name is not the one that made the store.
 SAME_MODEL_COSINE = 0.99
+# Statuses the query text alone can cause, so the next query may well succeed.
+_QUERY_STATUSES = {400, 413, 422}
 
 _UNREADABLE = "the stored index was unreadable"
 _clock = time.monotonic
@@ -70,9 +72,10 @@ def describe_changes(stored: Stamp, expected: Stamp) -> list[str]:
 class VectorsUnavailable(Exception):
     """No vector search this time; `reason` is safe to show."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, pause: bool = True):
         super().__init__(reason)
         self.reason = reason
+        self.pause = pause  # whether to hold off before the next attempt
 
 
 def describe_error(exc: BaseException) -> str:
@@ -111,8 +114,10 @@ def _embed(client, texts: list[str]) -> np.ndarray:
         return (rows / norms).astype("float32")
     except Exception as exc:
         reason = describe_error(exc)
+        pause = not (isinstance(exc, httpx.HTTPStatusError)
+                     and exc.response.status_code in _QUERY_STATUSES)
     # Raised outside the handler so the original is not kept as __context__.
-    raise VectorsUnavailable(reason)
+    raise VectorsUnavailable(reason, pause)
 
 
 def store_path(slug: str) -> Path:
@@ -173,6 +178,8 @@ def inspect_store(slug: str, chunks: list[dict], base_url: str, model: str) -> s
 
     Offline, so a new vector size or a model swapped behind its name cannot show.
     """
+    if not chunks:
+        return "nothing to index"
     why, _, rows = _load(store_path(slug), _expected(chunks, base_url, model))
     if why:
         return f"rebuild: {why}"
@@ -191,6 +198,10 @@ class VectorStore:
 
     def query(self, text: str, top_k: int, client) -> tuple[list[dict], str]:
         """(hits, notice) for `text`; the notice is empty when nothing changed."""
+        if not self.chunks:
+            return [], ""
+        # A lone surrogate cannot be sent, and would read as a dead endpoint.
+        text = text.encode(errors="replace").decode()
         attempt = (client.base_url, client.model, client.key_name)
         with self._lock:
             failed_at, reason = self._failures.get(attempt, (None, ""))
@@ -199,7 +210,8 @@ class VectorStore:
             try:
                 q, rows, notice = self._vectors_for(text, client)
             except VectorsUnavailable as exc:
-                self._failures[attempt] = (_clock(), exc.reason)
+                if exc.pause:
+                    self._failures[attempt] = (_clock(), exc.reason)
                 raise
         scores = rows @ q
         hits = [
