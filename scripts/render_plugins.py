@@ -163,6 +163,8 @@ def claude_marketplace(manifests: list[dict]) -> dict:
 
 
 def portable_mcp() -> dict:
+    # No "env_vars" here: Codex drops a server that has it in this format. It
+    # takes the list from the hand-maintained plugins/hpc/.mcp.json instead.
     args_prefix = [
         "tool", "run", "--quiet", "--from",
         "git+https://github.com/william-dawson/hpc-rookery.git@main",

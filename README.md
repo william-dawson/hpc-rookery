@@ -207,8 +207,8 @@ file per machine, all in one directory. The minimum is an ssh host:
   `{"embed_base_url": "https://host/v1", "embed_model": "model-name",
   "embed_api_key_name": "MY_EMBED_KEY"}`. The last entry, optional, names your
   key's environment variable (default `HPC_AGENT_EMBED_API_KEY`). Without an
-  endpoint, search matches keywords. Codex needs one more step, described in
-  the `<name>-configuring` skill.
+  endpoint, search matches keywords. In Codex, another variable name needs one
+  more step, described in the `<name>-configuring` skill.
 
 For example, add an alias to `~/.ssh/config`, replacing the hostname and
 username with your cluster login details:

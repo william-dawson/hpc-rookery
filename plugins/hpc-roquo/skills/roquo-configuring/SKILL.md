@@ -160,9 +160,10 @@ with no SSH at all, so no key registration is involved.
   guide changes.
 - Without a usable endpoint, docs search says why and falls back to BM25
   keyword search over the same content.
-- **Codex** starts servers with a reduced environment, so list the key variable
-  under `env_vars` in `~/.codex/config.toml`. This entry replaces the plugin's
-  `hpc-docs` server, so it must be complete:
+- **Codex** starts servers with a reduced environment. The plugin passes
+  `HPC_AGENT_EMBED_API_KEY` through; for another variable name, add this to
+  `~/.codex/config.toml`. It replaces the plugin's `hpc-docs` server, so it
+  must be complete:
   ```toml
   [mcp_servers.hpc-docs]
   command = "uv"
