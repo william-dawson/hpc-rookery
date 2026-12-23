@@ -17,8 +17,6 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from hpc_agent_core.rag.store import chunk_text
-
 #: Bump when the layout of the store file or the meaning of a stamp changes.
 FORMAT = 1
 BATCH = 32
@@ -30,6 +28,12 @@ _QUERY_STATUSES = {400, 413, 422}
 
 _UNREADABLE = "the stored index was unreadable"
 _clock = time.monotonic
+
+
+def chunk_text(chunk: dict) -> str:
+    """The searchable text of a chunk, shared by keyword and vector search so
+    that both index the same representation."""
+    return chunk["breadcrumb"] + "\n" + chunk["text"]
 
 
 @dataclass(frozen=True)

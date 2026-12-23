@@ -1,30 +1,29 @@
-"""Client for the embedding model served by the user's LLM serving infrastructure.
+"""Client for an OpenAI-compatible `/v1/embeddings` endpoint (the shape exposed
+by vLLM, text-embeddings-inference, llama.cpp server, etc.).
 
-Assumes an OpenAI-compatible `/v1/embeddings` endpoint (the shape exposed by
-vLLM, text-embeddings-inference, llama.cpp server, etc.).
+The client is given the *name* of the environment variable holding the key. The
+value is read while the request header is built and kept nowhere.
 
-Extending this: a facility cannot edit this file. If your serving stack
-speaks a different dialect, subclass EmbeddingClient in your own
-facilities/<slug>/facility.py and override embed(), then pass an instance
-of it to DocsIndex(index_dir, embed_client=...) (see rag/store.py) instead
-of relying on get_client()'s default. Don't monkey-patch this module.
+Extending this: a facility cannot edit this file, and docs search builds its
+client from the user's settings, so an endpoint has to speak this dialect.
 """
+import os
+
 import httpx
 
-from hpc_agent_core import config
-from hpc_agent_core.config import Facility
+from hpc_agent_core.config import EmbedSettings
 
 
 class EmbeddingClient:
-    def __init__(self, base_url: str, model: str, api_key: str = ""):
+    def __init__(self, base_url: str, model: str, key_name: str = ""):
         self.base_url = base_url.rstrip("/")
         self.model = model
-        self.api_key = api_key
+        self.key_name = key_name  # empty: no key is sent
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        if self.key_name:
+            headers["Authorization"] = f"Bearer {os.environ[self.key_name]}"
         response = httpx.post(
             f"{self.base_url}/embeddings",
             json={"model": self.model, "input": texts},
@@ -38,7 +37,6 @@ class EmbeddingClient:
         return [item["embedding"] for item in data]
 
 
-def get_client(facility: "Facility | str") -> EmbeddingClient:
-    """Build a client from `facility`'s registered configuration."""
-    fac = config.resolve(facility)
-    return EmbeddingClient(fac.embed_base_url, fac.embed_model, config.embed_api_key(fac))
+def get_client(settings: EmbedSettings) -> EmbeddingClient:
+    """A client for usable `settings` (no `problem`)."""
+    return EmbeddingClient(settings.base_url, settings.model, settings.key_name)

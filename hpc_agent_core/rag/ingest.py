@@ -94,30 +94,17 @@ def build_index(facility: str, source: Path, out_dir: Path, embed: bool, page_ur
         emb_path.unlink(missing_ok=True)
         print("Skipped embeddings (BM25 keyword search only).")
         return
-    if not (fac.embed_base_url and fac.embed_model):
-        # Checked before embed_api_key(): a facility with no embedding
-        # endpoint configured at all (embed_base_url="" at registration) can
-        # still see embed_api_key() resolve truthy via the shared
-        # RCCS_EMBED_API_KEY env fallback, which every facility's
-        # embed_api_key() honors regardless of whether *that* facility has
-        # an endpoint — checking the key alone would then try to embed
-        # against a blank URL and crash with httpx.UnsupportedProtocol.
+    settings = config.embed_settings(fac)
+    if settings.problem:
         emb_path.unlink(missing_ok=True)
-        print(f"No embedding endpoint configured for {fac.slug!r} — wrote a "
-              "BM25-only index (this is expected, not an error, for a "
-              "facility with no shared embedding infrastructure).")
-        return
-    if not config.embed_api_key(fac):
-        emb_path.unlink(missing_ok=True)
-        print(f"No embedding API key configured for {fac.slug!r} — wrote a "
-              f"BM25-only index (set {fac.env_prefix}_EMBED_API_KEY and re-run to add vectors).")
+        print(f"Wrote a BM25-only index: {settings.problem}")
         return
 
     import numpy as np
 
     from hpc_agent_core.rag.embed import get_client
     from hpc_agent_core.rag.store import chunk_text
-    vectors = get_client(fac).embed([chunk_text(c) for c in chunks])
+    vectors = get_client(settings).embed([chunk_text(c) for c in chunks])
     np.save(emb_path, np.asarray(vectors, dtype="float32"))
     print(f"Wrote {len(vectors)} embeddings (dim {len(vectors[0])}) to {emb_path}")
 

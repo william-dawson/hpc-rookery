@@ -223,8 +223,8 @@ def check_embedding(facility: str) -> bool:
         print(f"{WARN} embedding: not configured for this facility; docs search uses BM25 keyword matching")
         return True
     from hpc_agent_core.rag.embed import get_client
-    client = get_client(fac)
     try:
+        client = get_client(config.embed_settings(fac))
         vector = client.embed(["connectivity probe"])[0]
     except Exception as e:
         print(f"{FAIL} embedding ({fac.embed_model} @ {fac.embed_base_url}): {e}")

@@ -24,7 +24,7 @@ module touches config:
         embed_model="bge-m3:567m",
     )
 
-Every other hpc_agent_core module (middleware, rag.embed, doctor) takes a
+The other hpc_agent_core modules (middleware, doctor) take a
 facility (a `Facility` instance or its slug — `resolve()` accepts either)
 rather than reading a process-wide global, which is what lets one
 `middleware.run_command(facility, cmd)` etc. work unmodified across every
@@ -36,15 +36,14 @@ file > the registered default. The config file lives at
 `<SLUG_UPPER>_CONFIG` overrides it to an arbitrary path. No credentials are
 stored in this module. SSH normally uses keys or a multiplexed connection; a
 user may instead point `computer.passfile` at a password file, whose contents
-are not read here. The only secret ever read here is an optional embedding API
-key, read per-call rather than cached, so a changed key takes effect without a
-restart.
+are not read here.
 
 The embedding endpoint, model and key variable are user settings too, resolved
 together by embed_settings(): from the facility's config file, else from
 ~/.hpc-agent/embedding.json (one endpoint for every facility), else the
 registered default. It names the variable holding the key and never handles
-the value.
+the value. It is called on every search, so an edit takes effect without a
+restart.
 """
 import json
 import os
@@ -327,19 +326,6 @@ def ssh_host(facility: "Facility | str") -> str:
             or fac.default_host)
 
 
-def embed_api_key(facility: "Facility | str") -> str:
-    """API key for the facility's *registered* embedding endpoint. An
-    endpoint the user chose carries its own key; see embed_settings().
-    Resolved in order: <SLUG_UPPER>_EMBED_API_KEY, then the
-    shared RCCS_EMBED_API_KEY (a common fallback across RIKEN R-CCS
-    facilities that point at the same endpoint), then embedding.api_key in
-    the config file. Empty string means no auth header is sent."""
-    fac = resolve(facility)
-    return (os.environ.get(f"{fac.env_prefix}_EMBED_API_KEY")
-            or os.environ.get("RCCS_EMBED_API_KEY")
-            or _section(fac, "embedding").get("api_key") or "")
-
-
 _EMBED_SETTING_NAMES = ("embed_base_url", "embed_model", "embed_api_key_name")
 
 #: Where the key of a user-chosen endpoint is looked up when the user names no
@@ -522,8 +508,7 @@ def load_facts(facility: "Facility | str") -> dict:
 
 
 def docs_index_dir(facility: "Facility | str") -> Path:
-    """Directory for the built docs index (chunks.json + optional
-    embeddings.npy)."""
+    """Directory for the built docs index (chunks.json)."""
     fac = resolve(facility)
     return Path(os.environ.get(f"{fac.env_prefix}_DOCS_INDEX", fac.data_dir / "docs_index"))
 
