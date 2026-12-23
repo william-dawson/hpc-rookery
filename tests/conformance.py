@@ -2875,6 +2875,12 @@ def check_embedding_settings() -> None:
             got = settings(**files)
             assert got.problem and not (got.base_url or got.model), got
 
+    def model_is_non_blank_printable_text():
+        for model in (None, "", "  ", 0, False, [], "a\nb", "\ud800"):
+            got = settings(shared={**user, "embed_model": model})
+            assert "embed_model" in got.problem, (model, got)
+        assert settings(shared={**user, "embed_model": " m\n"}).model == "m"
+
     def key_name_follows_the_variables():
         cases = [
             ({"embed_api_key_name": "MINE"}, {"MINE": "v"}, "MINE"),
@@ -2908,18 +2914,20 @@ def check_embedding_settings() -> None:
     def key_name_is_a_variable_name():
         for name in ("1KEY", "MY-KEY", "KEY\n", "", 5):
             got = settings(shared={**user, "embed_api_key_name": name})
-            assert "embed_api_key_name" in got.problem, (name, got)
+            assert "must be an environment variable name" in got.problem, (name, got)
 
     def base_url_is_checked():
         rejected = [None, 5, "", "host/v1", "ftp://host", "https:///v1", "https://:80",
                     "https://u:p@host", "https://@host", "https://host?k=1",
                     "https://host?", "https://host#f", "https://ho st", "https://host\n",
-                    "https://host:port", "https://[host"]
+                    "https://host:port", "https://[host", "https://u%3Ap%40host",
+                    "https://ho%73t"]
         for url in rejected:
             got = settings(shared={**user, "embed_base_url": url})
             assert "embed_base_url" in got.problem and not got.base_url, (url, got)
         for url, kept in (("http://localhost:11434/v1/", "http://localhost:11434/v1"),
-                          ("https://[::1]:8/v1//", "https://[::1]:8/v1")):
+                          ("https://[::1]:8/v1//", "https://[::1]:8/v1"),
+                          ("https://host/a%20b", "https://host/a%20b")):
             got = settings(shared={**user, "embed_base_url": url})
             assert (got.base_url, got.problem) == (kept, ""), got
 
@@ -2971,6 +2979,8 @@ def check_embedding_settings() -> None:
         both = {"RIKYU_EMBED_API_KEY": "v", "RCCS_EMBED_API_KEY": "v"}
         assert settings(env=both).key_name == "RIKYU_EMBED_API_KEY"
         assert settings(env={"RCCS_EMBED_API_KEY": "v"}).key_name == "RCCS_EMBED_API_KEY"
+        other = settings("hokusai", env={"HOKUSAI_EMBED_API_KEY": "v", **both})
+        assert other.key_name == "HOKUSAI_EMBED_API_KEY", other
 
     def broken_files_are_problems_not_errors():
         broken = ["{", "[]", "null", '"text"', b"\xff\xfe{}", "[" * 100_000]
@@ -2980,12 +2990,47 @@ def check_embedding_settings() -> None:
         for files in cases:
             got = settings(**files)
             assert got.problem, (str(files)[:60], got)
+        for kind in ("block", "shared"):
+            got = settings(**{kind: b"\xff" + secret.encode()})
+            assert got.problem.endswith("could not be read as JSON."), got
+            assert secret not in repr(got), "quoted the file"
+        for path in (lambda: config.config_path("rikyu"), config.shared_embedding_path):
+            with machine(env={"RIKYU_EMBED_API_KEY": "v"}):
+                path().symlink_to("gone.json")
+                got = config.embed_settings("rikyu")
+                assert str(path()) in got.problem and "missing" in got.problem, got
+        for raw in ('{"embed_model": "m"}', '{"embed_url": "x", "embedding": {}}'):
+            got = settings(block=raw, shared=user)
+            assert 'inside its "embedding" object' in got.problem, (raw, got)
         with machine():
             config.shared_embedding_path().mkdir()  # unreadable as a file
             assert config.embed_settings("rikyu").problem
         nulls = settings(block={"embed_model": None},
                          shared={**user, "embed_api_key_name": None})
         assert nulls.source.endswith("embedding.json") and not nulls.problem, nulls
+
+    def an_unlocatable_file_is_a_problem():
+        with machine(env={"RIKYU_CONFIG": "~nosuchuser/x.json"}):
+            assert "RIKYU_CONFIG" in config.embed_settings("rikyu").problem
+        # No HOME and no password entry: "~" stays as it is.
+        for env, at in (({}, "rikyu cannot be located"),
+                        ({"RIKYU_CONFIG": "/nonexistent/x.json"}, "shared")):
+            with machine(env=env), patch("os.path.expanduser", lambda p: p):
+                assert at in config.embed_settings("rikyu").problem, env
+        try:
+            config.embed_settings("definitely-not-a-facility")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("an unknown slug must still raise")
+
+    def config_override_is_followed():
+        with machine(block=user), tempfile.TemporaryDirectory() as elsewhere:
+            other = pathlib.Path(elsewhere, "other.json")
+            other.write_text(json.dumps({"embedding": {**user, "embed_model": "o"}}))
+            os.environ["RIKYU_CONFIG"] = str(other)
+            got = config.embed_settings("rikyu")
+            assert (got.model, got.source) == ("o", str(other)), got
 
     def files_are_read_on_every_call():
         with machine(shared=user):
@@ -2996,6 +3041,8 @@ def check_embedding_settings() -> None:
     for rule in (lookup_order, one_block_only, key_name_follows_the_variables,
                  named_variable_must_be_set, only_a_conventional_variable_name_is_repeated,
                  keyless_server_is_usable, key_name_is_a_variable_name, base_url_is_checked,
+                 model_is_non_blank_printable_text, an_unlocatable_file_is_a_problem,
+                 config_override_is_followed,
                  only_the_three_settings_are_allowed, rejected_values_are_never_quoted,
                  a_key_value_is_never_carried, registered_endpoint_keeps_its_own_chain,
                  broken_files_are_problems_not_errors, files_are_read_on_every_call):

@@ -379,10 +379,19 @@ def embed_settings(facility: "Facility | str") -> EmbedSettings:
     but never quote a rejected value, which may be a secret.
     """
     fac = resolve(facility)
-    path = config_path(fac)
 
-    def unusable(source: Path, problem: str) -> EmbedSettings:
+    def unusable(source: "Path | str", problem: str) -> EmbedSettings:
         return EmbedSettings(source=str(source), problem=problem)
+
+    def dangling(file: Path) -> bool:
+        # Opening one says "not found", but the user did mean to configure.
+        return os.path.islink(file) and not os.path.exists(file)
+
+    try:
+        path = config_path(fac)
+    except Exception:
+        return unusable("", f"The settings file for {fac.slug} cannot be located: "
+                            f"check HOME and {fac.env_prefix}_CONFIG.")
 
     # The parser's own message is dropped: it can quote the file.
     try:
@@ -391,17 +400,28 @@ def embed_settings(facility: "Facility | str") -> EmbedSettings:
         return unusable(path, f"{path} could not be read as JSON.")
     if not isinstance(contents, dict):
         return unusable(path, f"{path} must hold a JSON object.")
+    if not contents and dangling(path):
+        return unusable(path, f"{path} is a link to a missing file.")
+    if any(k.startswith("embed_") and v is not None for k, v in contents.items()):
+        return unusable(path, f'Settings named "embed_..." in {path} belong inside '
+                              'its "embedding" object.')
     block = contents.get("embedding")
     if block is not None and not isinstance(block, dict):
         return unusable(path, f'"embedding" in {path} must be a JSON object.')
     if block and any(v is not None for v in block.values()):
         return _user_embed_settings(block, path, "embedding.")
 
-    shared = shared_embedding_path()
+    try:
+        shared = shared_embedding_path()
+    except Exception:
+        return unusable("", "The shared embedding settings file cannot be located: "
+                            "check HOME.")
     try:
         with open(shared, encoding="utf-8") as f:
             contents = json.load(f)
     except FileNotFoundError:
+        if dangling(shared):
+            return unusable(shared, f"{shared} is a link to a missing file.")
         return _registered_embed_settings(fac)
     except Exception:
         return unusable(shared, f"{shared} could not be read as JSON.")
@@ -422,7 +442,8 @@ def _is_endpoint_url(url) -> bool:
     except ValueError:
         return False
     return (parts.scheme in ("http", "https") and bool(parts.hostname)
-            and "@" not in parts.netloc)
+            # "%40" and "%3A" would hide user info from the "@" test.
+            and not set("@%") & set(parts.netloc))
 
 
 def _user_embed_settings(block: dict, path: Path, where: str) -> EmbedSettings:
@@ -443,8 +464,9 @@ def _user_embed_settings(block: dict, path: Path, where: str) -> EmbedSettings:
         return unusable("embed_base_url", "must be an http(s) URL with a host and "
                         "no user info, query or fragment")
     model = block.get("embed_model")
-    if not isinstance(model, str) or not model.strip():
-        return unusable("embed_model", "must be a non-empty string")
+    model = model.strip() if isinstance(model, str) else ""
+    if not model or not model.isprintable():
+        return unusable("embed_model", "must be a non-empty string of printable characters")
     name = block.get("embed_api_key_name")
     if name is not None and not (isinstance(name, str)
                                  and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)):
