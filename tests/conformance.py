@@ -23,11 +23,13 @@ import subprocess
 import sys
 import tempfile
 import traceback
+from dataclasses import replace
 from unittest.mock import patch
 
 import hpc_mcp  # noqa: F401 -- registers every facility
 from hpc_agent_core import config
 from hpc_agent_core.models import Job, JobAttributes, JobSpec, ResourceSpec
+from hpc_agent_core.rag import vectors
 from facilities.registry import get_backend
 
 FAILURES: list[str] = []
@@ -73,6 +75,50 @@ def bare_spec() -> JobSpec:
         resources=ResourceSpec(node_count=1, processes_per_node=1),
         attributes=JobAttributes(duration=300),
     )
+
+
+def check_embedding_store() -> None:
+    """Guide vectors are only ever used with what made them, and a failing
+    endpoint costs a search its ranking, never its answer."""
+    chunks = [{"breadcrumb": "Guide > A", "text": "alpha"},
+              {"breadcrumb": "Guide > B", "text": "beta"}]
+    stored = vectors.Stamp(vectors.FORMAT, "https://a/v1", "m1", 8, 10, "h1")
+
+    def each_field_is_compared():
+        cases = [
+            ({}, []),
+            ({"base_url": "https://b/v1"},
+             ["endpoint changed from https://a/v1 to https://b/v1"]),
+            ({"model": "m2"}, ["model changed from m1 to m2"]),
+            ({"guide_hash": "h2"}, ["the guide changed, 10 sections"]),
+            ({"sections": 12, "guide_hash": "h2"},
+             ["the guide changed, 10 \u2192 12 sections"]),
+            ({"dimension": 16}, ["vector size changed from 8 to 16"]),
+            ({"dimension": 0}, []),
+            ({"format": vectors.FORMAT + 1, "model": "m2"},
+             ["the stored index has an older format"]),
+        ]
+        for change, expected in cases:
+            got = vectors.describe_changes(stored, replace(stored, **change))
+            assert got == expected, f"{change}: {got}"
+
+    def two_fields_are_both_reported():
+        got = vectors.describe_changes(
+            stored, replace(stored, base_url="https://b/v1", model="m2"))
+        assert got == ["endpoint changed from https://a/v1 to https://b/v1",
+                       "model changed from m1 to m2"], got
+
+    def guide_hash_sees_section_boundaries():
+        moved = [{"breadcrumb": "Guide > A", "text": "alph"},
+                 {"breadcrumb": "aGuide > B", "text": "beta"}]
+        assert vectors.guide_hash(chunks) != vectors.guide_hash(moved)
+        assert vectors.guide_hash(chunks) != vectors.guide_hash(chunks[::-1])
+
+    check("embedding store: each stamp field is compared", each_field_is_compared)
+    check("embedding store: two changed fields are both reported",
+          two_fields_are_both_reported)
+    check("embedding store: moving text between sections changes the hash",
+          guide_hash_sees_section_boundaries)
 
 
 # --- per-facility checks -------------------------------------------------
@@ -2373,6 +2419,7 @@ def main() -> int:
     check_repo()
     for fac in config.list_facilities():
         check_facility(fac.slug)
+    check_embedding_store()
 
     print()
     if FAILURES:
