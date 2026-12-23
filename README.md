@@ -203,9 +203,12 @@ file per machine, all in one directory. The minimum is an ssh host:
   up**: any tool call that can't reach a cluster replies with that
   machine's own setup instructions, including the exact json to write and
   where to get an ssh key registered.
-- For documentation search, add `"embedding": {"api_key": "..."}`. Without
-  a key — or off the RIKEN network — docs search falls back to keyword
-  matching over the same content, so it still works.
+- For semantic documentation search, write `~/.hpc-agent/embedding.json`:
+  `{"embed_base_url": "https://host/v1", "embed_model": "model-name",
+  "embed_api_key_name": "MY_EMBED_KEY"}`. The last entry, optional, names your
+  key's environment variable (default `HPC_AGENT_EMBED_API_KEY`). Without an
+  endpoint, search matches keywords. Codex needs one more step, described in
+  the `<name>-configuring` skill.
 
 For example, add an alias to `~/.ssh/config`, replacing the hostname and
 username with your cluster login details:
@@ -237,8 +240,8 @@ python3 -m venv .venv
 ```
 
 Replace `rikyu` with the facility you configured. Every line should read
-`✓`, except possibly the embedding endpoint — that one falls back to keyword
-search and is not blocking. Running the doctor without a facility name checks
+`✓`, except possibly the embedding endpoint — docs search then uses keywords,
+so it is not blocking. Running the doctor without a facility name checks
 all integrations, which is only useful if you can access all of them.
 
 ## Make the work reproducible
