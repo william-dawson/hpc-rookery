@@ -3195,6 +3195,19 @@ def check_embedding_search() -> None:
             assert client.key_name == "MY_KEY"
             assert secret not in repr(vars(client)) + repr(client)
 
+    def ingest_writes_sections_and_old_vectors_are_ignored():
+        from hpc_agent_core.rag.ingest import build_index
+        from hpc_agent_core.rag.store import DocsIndex
+        with _embedding_machine(), tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp, "index")
+            with contextlib.redirect_stdout(io.StringIO()):
+                build_index("crux", config.docs_source("crux"), out)
+            assert [p.name for p in out.iterdir()] == ["chunks.json"]
+            (out / "embeddings.npy").write_bytes(b"left over in a fork")
+            index = DocsIndex(out, "crux")
+            settings = config.EmbedSettings(problem="none")
+            assert index.search("queue", 1, settings).hits
+
     for label, fn in [
         ("a new store is announced once", created_then_silent),
         ("settings and key are read on every search", settings_are_read_on_every_search),
@@ -3203,6 +3216,8 @@ def check_embedding_search() -> None:
         ("any other vector error falls back without its text", unexpected_errors_fall_back),
         ("a negative top_k returns no section", negative_top_k_returns_nothing),
         ("the client keeps the variable name only", client_holds_no_key),
+        ("ingest writes sections only and old vectors are ignored",
+         ingest_writes_sections_and_old_vectors_are_ignored),
     ]:
         check(f"embedding search: {label}", fn)
 

@@ -1,7 +1,6 @@
 """Entry point for rebuilding a facility's docs index:
 
     python -m hpc_mcp.ingest rikyu
-    python -m hpc_mcp.ingest rikyu --no-embed
 
 Registers every facility (via importing hpc_mcp) before delegating to
 hpc_agent_core.rag.ingest.main(), which reads the facility slug positional
