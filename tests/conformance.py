@@ -19,6 +19,7 @@ import hashlib
 import http.server
 import io
 import json
+import logging
 import os
 import pathlib
 import shlex
@@ -3037,6 +3038,7 @@ class _Endpoint:
     def __init__(self):
         self.seen: list[tuple[str | None, str]] = []  # (Authorization, model)
         self.status = 200
+        self.location = ""  # sent with the status, for redirects
         endpoint = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -3051,6 +3053,8 @@ class _Endpoint:
                 answer = {"data": data} if endpoint.status == 200 else {"error": auth}
                 payload = json.dumps(answer).encode()
                 self.send_response(endpoint.status)
+                if endpoint.location:
+                    self.send_header("Location", endpoint.location)
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
@@ -3195,6 +3199,59 @@ def check_embedding_search() -> None:
             assert client.key_name == "MY_KEY"
             assert secret not in repr(vars(client)) + repr(client)
 
+    def the_key_is_left_nowhere():
+        with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                search()
+                endpoint.status = 500
+                search()
+            assert secret not in err.getvalue(), "printed to stderr"
+            for path in pathlib.Path(os.environ["HOME"]).rglob("*"):
+                if path.is_file():
+                    data = path.read_bytes()
+                    for encoding in ("utf-8", "utf-32-le"):  # numpy text is UTF-32
+                        assert secret.encode(encoding) not in data, path
+
+    def debug_logging_never_shows_the_key():
+        root = logging.getLogger()
+        log = io.StringIO()
+        handler = logging.StreamHandler(log)
+        level = root.level
+        root.addHandler(handler)
+        root.setLevel(logging.DEBUG)
+        try:
+            for value in (secret, secret + "\n"):  # sent, and refused by httpx
+                with _embedding_machine(block(), {"MY_KEY": value}):
+                    search()
+        finally:
+            root.removeHandler(handler)
+            root.setLevel(level)
+        assert secret not in log.getvalue(), "logged"
+
+    def a_loopback_request_skips_the_proxy():
+        proxy = _Endpoint()
+        try:
+            env = {"MY_KEY": secret, "HTTP_PROXY": proxy.url, "NO_PROXY": ""}
+            with _embedding_machine(block(), env) as (endpoint, write):
+                search()
+                assert endpoint.seen and not proxy.seen, "a local key left by proxy"
+                # Other hosts still need the user's proxy.
+                write(block()("http://embed.invalid/v1"))
+                search()
+                assert proxy.seen, "the proxy is ignored for a remote endpoint"
+        finally:
+            proxy.close()
+
+    def a_redirect_is_not_followed():
+        other = _Endpoint()
+        try:
+            with _embedding_machine(block(), {"MY_KEY": secret}) as (endpoint, _):
+                endpoint.status, endpoint.location = 307, f"{other.url}/embeddings"
+                assert "answered HTTP 307" in search()
+                assert not other.seen, "followed the redirect"
+        finally:
+            other.close()
+
     def ingest_writes_sections_and_old_vectors_are_ignored():
         from hpc_agent_core.rag.ingest import build_index
         from hpc_agent_core.rag.store import DocsIndex
@@ -3216,6 +3273,10 @@ def check_embedding_search() -> None:
         ("any other vector error falls back without its text", unexpected_errors_fall_back),
         ("a negative top_k returns no section", negative_top_k_returns_nothing),
         ("the client keeps the variable name only", client_holds_no_key),
+        ("the key is in no file and not on stderr", the_key_is_left_nowhere),
+        ("debug logging never shows the key", debug_logging_never_shows_the_key),
+        ("a loopback request skips the proxy", a_loopback_request_skips_the_proxy),
+        ("a redirect is not followed", a_redirect_is_not_followed),
         ("ingest writes sections only and old vectors are ignored",
          ingest_writes_sections_and_old_vectors_are_ignored),
     ]:

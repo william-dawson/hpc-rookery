@@ -7,11 +7,29 @@ value is read while the request header is built and kept nowhere.
 Extending this: a facility cannot edit this file, and docs search builds its
 client from the user's settings, so an endpoint has to speak this dialect.
 """
+import ipaddress
+import logging
 import os
+from urllib.parse import urlsplit
 
 import httpx
 
 from hpc_agent_core.config import EmbedSettings
+
+# At DEBUG, httpcore logs the exception for a header it refuses to send, and
+# that text quotes the key. Its level is held up, since we never look at keys.
+logging.getLogger("httpcore").setLevel(logging.INFO)
+
+
+def is_loopback(url: str) -> bool:
+    """Whether `url` names this machine, so a request to it never leaves it."""
+    host = urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class EmbeddingClient:
@@ -29,6 +47,9 @@ class EmbeddingClient:
             json={"model": self.model, "input": texts},
             headers=headers,
             timeout=httpx.Timeout(connect=3.0, read=30.0, write=10.0, pool=5.0),
+            # A proxy variable would otherwise carry a local request, key
+            # included, to another machine.
+            trust_env=not is_loopback(self.base_url),
         )
         response.raise_for_status()
         data = response.json()["data"]

@@ -26,7 +26,6 @@ Fugaku's scheduler, because a Fugaku login node has Slurm installed for
 unrelated pre/post-processing work. The probe succeeded and the answer was
 wrong.
 """
-import ipaddress
 import json
 import os
 import subprocess
@@ -211,21 +210,12 @@ def check_commands_on_path(facility: str, names, label: str) -> bool:
     return True
 
 
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 def check_embedding(facility: str) -> bool:
     """Say which embedding settings apply and probe their endpoint.
 
     Having no endpoint is a WARN: keyword search is a supported way to run.
     """
-    from hpc_agent_core.rag.embed import get_client
+    from hpc_agent_core.rag.embed import get_client, is_loopback
     from hpc_agent_core.rag.vectors import describe_error
 
     settings = config.embed_settings(facility)
@@ -243,7 +233,7 @@ def check_embedding(facility: str) -> bool:
         return not wrong
 
     url = urlsplit(settings.base_url)
-    if settings.key_name and url.scheme == "http" and not _is_loopback(url.hostname):
+    if settings.key_name and url.scheme == "http" and not is_loopback(settings.base_url):
         print(f"{WARN} embedding: the key would travel unencrypted to "
               f"{url.hostname}; use https")
     what = (f"{settings.model} @ {settings.base_url} "
