@@ -6,13 +6,10 @@ description: Use when the user wants to set up, configure, or troubleshoot Octop
 # Configuring Octopus (RIKEN R-CCS)
 
 Settings live in `~/.hpc-agent/octopus.json` (the common directory
-shared by every facility this plugin serves — one file per facility). Env
-vars `OCTOPUS_HOST` and `OCTOPUS_EMBED_API_KEY` override the
-file; the embedding key also falls back to a shared `RCCS_EMBED_API_KEY`
-env var if several facilities share the same endpoint.
+shared by every facility this plugin serves — one file per facility). The env
+var `OCTOPUS_HOST` overrides its host.
 
-The file this facility needs (add `"embedding": {"api_key": "..."}` too if
-docs search should use vector rather than keyword matching):
+The file this facility needs:
 
 ```json
 {
@@ -21,6 +18,20 @@ docs search should use vector rather than keyword matching):
   }
 }
 ```
+
+Vector (rather than keyword) docs search uses an OpenAI-compatible embeddings
+endpoint, set for all facilities in `~/.hpc-agent/embedding.json`:
+
+```json
+{"embed_base_url": "https://host/v1", "embed_model": "model-name", "embed_api_key_name": "MY_EMBED_KEY"}
+```
+
+These are the only settings. `embed_api_key_name` is the *name* of the
+environment variable holding the key; the key itself stays in the
+environment. It is optional: without it, `HPC_AGENT_EMBED_API_KEY` is used if
+set, and otherwise no key is sent (e.g. a local server). For a different
+endpoint here, put the same object under `"embedding"` in
+`octopus.json`; it replaces the shared file as a whole.
 
 ## What must be true before it can connect
 
@@ -76,29 +87,38 @@ endpoint when a key is available and otherwise fall back to BM25.
      master in the user's own terminal with `ssh -MNf <alias>`. Set
      `ssh.host` to that same alias. `ControlMaster no` is an intentional
      opt-out; do not add or change multiplexing settings when it is present.
-2. **Embedding API key** (optional — skippable; BM25 keyword search still
-   works without it). Store it under `embedding.api_key`.
-3. **Write the file** to `~/.hpc-agent/octopus.json` (`mkdir -p
-   ~/.hpc-agent` first if needed), then `chmod 600` it — it may hold an API
-   key. Never commit it or echo the key back in conversation.
+2. **Embedding endpoint** (optional; keyword search works without it) — ask
+   whether they have an OpenAI-compatible embeddings endpoint, its base URL,
+   its model name, and the *name* of the variable holding the key. Never ask
+   for the key itself: they set the variable themselves, then restart the
+   client.
+3. **Write the settings** (`mkdir -p ~/.hpc-agent` first if needed): SSH
+   settings go in `~/.hpc-agent/octopus.json`, the endpoint in
+   `~/.hpc-agent/embedding.json`; then `chmod 600` them.
 4. **Validate**:
    ```bash
    uv tool run --quiet --from git+https://github.com/william-dawson/hpc-rookery.git@main hpc-doctor octopus
    ```
    (From a checkout of this repo: `.venv/bin/python -m hpc_mcp.doctor
    octopus` also works.)
-5. **If the embedding endpoint was added or changed**, rebuild this
-   facility's docs index:
-   ```bash
-   uv tool run --quiet --from git+https://github.com/william-dawson/hpc-rookery.git@main python -m hpc_mcp.ingest octopus
-   ```
-   Then run the doctor again — it should report "chunks with embeddings".
 
 ## Notes
 
-- Settings are read fresh on every tool call, so a config file edit
-  (including switching `ssh.host` to/from `"localhost"`) applies
-  immediately — no server restart needed. A rebuilt docs index still needs
-  the `hpc-docs` server restarted to be picked up.
-- Off-network or without a key, docs search transparently falls back to
-  BM25 keyword search over the same content — the plugin still works.
+- Settings files are read fresh on every tool call, so an edit (including
+  switching `ssh.host` to/from `"localhost"`) applies immediately. A running
+  server does not see later environment changes: after setting or changing a
+  variable, restart the client.
+- The first docs search builds the vector index under
+  `~/.hpc-agent/docs_index/`, and rebuilds it when the endpoint, model or
+  guide changes.
+- Without a usable endpoint, docs search says why and falls back to BM25
+  keyword search over the same content.
+- **Codex** starts servers with a reduced environment, so list the key variable
+  under `env_vars` in `~/.codex/config.toml`. This entry replaces the plugin's
+  `hpc-docs` server, so it must be complete:
+  ```toml
+  [mcp_servers.hpc-docs]
+  command = "uv"
+  args = ["tool", "run", "--quiet", "--from", "git+https://github.com/william-dawson/hpc-rookery.git@main", "hpc-docs-mcp"]
+  env_vars = ["MY_EMBED_KEY"]
+  ```
