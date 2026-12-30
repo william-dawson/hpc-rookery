@@ -85,14 +85,17 @@ still fine outside MPI (interactive `salloc`/`srun --pty`, or
 
 ## Job resource limits
 
-Only seven GPU counts are accepted per job: 1, 2, 3, 4, 8, 12, or 16 — there
-is no arbitrary N. Everything else about a job's resource ceiling follows
-from that count at a fixed rate of 4 GPUs per node:
+A job asks for 1, 2, or 3 GPUs, or any multiple of 4 — 5, 6, 7, 9 and so on
+are not accepted, because a job larger than one node takes whole 4-GPU
+nodes. There is no fixed upper count: the largest job is whatever the `gpu`
+partition currently allows, and Slurm enforces it. Everything else about a
+job's resource ceiling follows from the count at a fixed rate of 4 GPUs per
+node:
 
 - 1–4 GPUs fit on a single node (36 CPU cores and 400 GB combined
   memory per GPU requested, up to a max of 144 cores / 1,600 GB at 4 GPUs).
-- 8, 12, and 16 GPUs span 2, 3, and 4 nodes respectively, each node capped
-  at 144 CPU cores and roughly 1,600 GB combined memory.
+- N GPUs for N a multiple of 4 span N/4 nodes (8 GPUs on 2, 32 on 8), each
+  node capped at 144 CPU cores and roughly 1,600 GB combined memory.
 
 The "combined memory" figure is CPU DRAM plus usable GPU HBM added
 together, reflecting the NVLink-C2C coherency mentioned above — it is not a

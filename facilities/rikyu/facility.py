@@ -9,8 +9,9 @@ Rikyu by name as a verified `has_accounting=True,
 gpu_request_style="gpus_total"` facility — no override of
 nodes_always_explicit or gpu_vendor_map is needed.
 
-RIKYU only accepts a fixed set of per-job GPU counts (see rikyu_config.json's
-job_resources.supported_gpu_counts) and has exactly one partition, "gpu" —
+RIKYU only accepts 1-3 GPUs or a multiple of 4 per job (see
+rikyu_config.json's job_resources.gpu_count_rule) and has exactly one
+partition, "gpu" —
 both facility-specific enough to live here as SchedulerBackend hook
 overrides rather than in the generic server.
 
@@ -94,11 +95,12 @@ class RikyuBackend(SlurmBackend):
             spec.attributes.account = _default_account()
 
     def validate_spec(self, spec: JobSpec) -> None:
-        """RIKYU only accepts these GPU counts per job (Job Resources guide
-        page) — everything else about the resource ceiling (node count, CPU
-        cores, memory) follows deterministically from this count, so a bad
-        count is worth catching before submission rather than as a
-        confusing sbatch-time rejection."""
+        """RIKYU accepts 1-3 GPUs on one node or whole nodes of 4 — and
+        everything else about the resource ceiling (node count, CPU cores,
+        memory) follows deterministically from the count, so a bad count is
+        worth catching before submission rather than as a confusing
+        sbatch-time rejection. There is deliberately no upper bound here:
+        the partition's maximum changes over time and Slurm enforces it."""
         if spec.attributes.queue_name != "gpu":
             raise ValueError(
                 "RIKYU has exactly one partition, 'gpu'. Set "
@@ -110,12 +112,20 @@ class RikyuBackend(SlurmBackend):
         if not gpus:
             return
         facts = config.load_facts(SLUG)["job_resources"]
-        supported = facts["supported_gpu_counts"]
-        if gpus not in supported:
+        per_node = facts["gpus_per_node"]
+        if gpus > per_node and gpus % per_node:
             raise ValueError(
-                f"RIKYU only accepts these GPU counts per job: {supported}. Got {gpus}."
+                f"RIKYU accepts 1-{per_node - 1} GPUs on one node, or a "
+                f"multiple of {per_node} (whole {per_node}-GPU nodes). Got "
+                f"{gpus}; use {gpus - gpus % per_node} or "
+                f"{gpus + per_node - gpus % per_node}."
             )
-        limits = next(row for row in facts["table"] if row["gpus"] == gpus)
+        gpus_on_node = min(gpus, per_node)
+        limits = {
+            "nodes": max(1, gpus // per_node),
+            "max_cpu_cores_per_node": gpus_on_node * facts["cpu_cores_per_gpu"],
+            "max_mem_per_node_gb": gpus_on_node * facts["mem_per_gpu_gb"],
+        }
         resources = spec.resources
         if ("node_count" in resources.model_fields_set
                 and resources.node_count != limits["nodes"]):

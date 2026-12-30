@@ -45,17 +45,17 @@
     "large_capacity_storage": "10 PB HDD"
   },
   "job_resources": {
-    "supported_gpu_counts": [1, 2, 3, 4, 8, 12, 16],
+    "gpu_count_rule": "1, 2, or 3 GPUs (one node), or any multiple of 4 (4 GPUs per node, so N/4 whole nodes). No upper limit is enforced here; the scheduler enforces the partition's current maximum.",
+    "gpus_per_node": 4,
+    "cpu_cores_per_gpu": 36,
+    "mem_per_gpu_gb": 400,
     "max_wall_time": "96:00:00",
-    "note": "Node count, max CPU cores/node, and max memory/node all follow deterministically from the requested GPU count (4 GPUs/node) - see table.",
-    "table": [
+    "note": "Node count, max CPU cores/node, and max memory/node all follow deterministically from the requested GPU count: under 4 GPUs, one node with 36 cores and 400 GB combined memory per GPU; at 4 or more, N/4 nodes each capped at 144 cores and 1600 GB.",
+    "examples": [
       {"gpus": 1, "nodes": 1, "max_cpu_cores_per_node": 36, "max_mem_per_node_gb": 400},
-      {"gpus": 2, "nodes": 1, "max_cpu_cores_per_node": 72, "max_mem_per_node_gb": 800},
       {"gpus": 3, "nodes": 1, "max_cpu_cores_per_node": 108, "max_mem_per_node_gb": 1200},
       {"gpus": 4, "nodes": 1, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600},
-      {"gpus": 8, "nodes": 2, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600},
-      {"gpus": 12, "nodes": 3, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600},
-      {"gpus": 16, "nodes": 4, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600}
+      {"gpus": 32, "nodes": 8, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600}
     ]
   },
   "storage": {

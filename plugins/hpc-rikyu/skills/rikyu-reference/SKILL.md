@@ -44,9 +44,9 @@ live tools, or say the answer isn't available.
 
 - Nodes are **NVIDIA GB200 NVL4**: aarch64 Grace CPUs + B200 GPUs, 4 GPUs
   per node, ~400 nodes.
-- A single `gpu` partition. Only **1, 2, 3, 4, 8, 12, or 16** GPUs are
-  accepted per job (`--gpus=N`); the CPU/memory share follows at 36 cores
-  and ~400 GB per GPU.
+- A single `gpu` partition. A job takes **1, 2, or 3 GPUs, or any multiple
+  of 4** (`--gpus=N`; no fixed maximum, Slurm enforces the partition
+  limit); the CPU/memory share follows at 36 cores and ~400 GB per GPU.
 - Max wall time **96 h** regardless of GPU count.
 - Storage: `/home/<user>`, group area `/data1/<group>`, and node-local
   `/tmp` (1.5 TB per requested GPU, wiped when the job ends).
