@@ -54,12 +54,15 @@ Two consequences worth knowing before you change anything here:
   maximally generic mechanism if a straightforward subclass override reads
   better (see `facilities/rccs_cloud/facility.py`'s `CloudSlurmBackend` for
   the pattern).
-- **Agent scratch goes under `~/agent/`, never the home-directory root.**
-  `~/agent/jobs/` already holds rendered job scripts (visible-directory
-  bias: agent artifacts live somewhere the user can audit). Uploads, source
-  trees, and run directories extend the same idea — they belong under
-  `~/agent/work/`. The skill templates tell agents this; tool behavior stays
-  path-explicit and doesn't silently reroot.
+- **Agent scratch goes under one visible `agent/` directory, never the
+  home-directory root.** `~/agent/jobs/` holds rendered job scripts
+  (visible-directory bias: agent artifacts live somewhere the user can
+  audit). Uploads, source trees, and run directories belong under the
+  facility's agent work area: `~/agent/work/` by default, or the
+  `agent_work_dir` in its facts JSON where home is too small (RIKYU,
+  Fugaku, Crux point at their group/project storage). The skill templates
+  name it through `{{AGENT_WORK_DIR}}`; tool behavior stays path-explicit
+  and doesn't silently reroot.
 - **The MCP server must never fail to start.** Per-facility config is read
   lazily, at tool-call time, never at import time.
 - **Never write to stdout in server code** — MCP stdio transport uses it
@@ -222,16 +225,10 @@ HOME=$(mktemp -d) .venv/bin/python tests/notebook_client.py
   this asserts on `""`, and the miyabi `candidates` list collapses to one
   unusable path. **Not verified** — blocked on the same live access.
 
-- **The universal staging bullet contradicts Fugaku's own quota warning.**
-  In `plugins/hpc-fugaku/skills/fugaku-submitting-jobs/SKILL.md`, line 64
-  says jobs run from the group data area and *not* `$HOME`, because home is
-  a 20 GiB area whose quota large outputs "can exhaust mid-run"; line 107 —
-  from `templates/skills/submitting-jobs.md.tmpl` — says to stage run
-  directories under `~/agent/work/`, which is in home. The universal bullet
-  is the more prescriptive of the two, so an agent follows it into exactly
-  the failure the facility note warns about. Give the template bullet an
-  "unless the facility notes say otherwise" carve-out, or let
-  `{{FACILITY_NOTES}}` override it. **Verified** in the rendered skill.
+- ~~**The universal staging bullet contradicts Fugaku's own quota warning.**~~
+  **Fixed** with a per-facility `agent_work_dir` (facts JSON) rendered into
+  the templates as `{{AGENT_WORK_DIR}}`; RIKYU (where it filled a live
+  account's 50 GB home), Fugaku and Crux set it.
 
 - **CI's fork-PR message sends contributors into a loop.** The step runs
   three generators (`.github/workflows/ci.yml:48-50`) but the error at

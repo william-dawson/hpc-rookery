@@ -790,6 +790,7 @@ string replacement):
 | `{{CONFIG_STEM}}` | `{{ENV_PREFIX}}` lowercased — the config filename stem, e.g. `~/.hpc-agent/rccs_cloud.json`. |
 | `{{CONFIG_EXAMPLE}}` | Your registered `config_example` as formatted JSON (§5a). **Template-only.** |
 | `{{SETUP_HELP}}` | Your registered `setup_help` text (§5a). **Template-only.** |
+| `{{AGENT_WORK_DIR}}` | Where agents stage work: `agent_work_dir` from your facts JSON (`<slug>_config.json`), else `~/agent/work`. Set it when home is too small for job data — e.g. RIKYU's `/data1/<group>/<user>/agent/work` — and say in your notes how to fill any `<...>` part. Also works inside `skill_notes/`. |
 
 The last two come from your `register_facility(...)` call rather than from
 `facility.json`, deliberately: the same two values are what an unconfigured
@@ -956,6 +957,10 @@ hard way here:
   directories, staged uploads, and scratch/demo files default under
   `~/agent/` (the default `jobs_dir="agent/jobs"` already does this) — not
   scattered loose in `$HOME`, and not hidden in a dotfile directory either.
+  If home is too small for job data, set `agent_work_dir` in your facts
+  JSON (see the `{{AGENT_WORK_DIR}}` token in §7) so the skills send work
+  to the group/project area instead; a quota warning in your notes alone is
+  not enough, because the universal rule is more prescriptive and wins.
   This is a bias, not a restriction: honor any explicit path the user gives.
 - **Show before you run.** Before `submit_job`, `run_command_on_cluster`,
   or `fs_rm` actually does something, show the user what's about to happen

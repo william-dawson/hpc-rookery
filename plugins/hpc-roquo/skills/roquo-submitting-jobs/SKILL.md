@@ -249,10 +249,12 @@ be set too; a bare username silently sends nothing.
   `get_facility(facility="roquo")` (static limits) — don't guess.
 - Don't run heavy computation on the login node — submit a job instead.
 - Stage anything the cluster needs (source trees, inputs, uploads, run
-  directories) under `~/agent/work/<descriptive-name>/`, never in the
-  home-directory root. `~/agent/` is the agent's visible scratch area —
-  `~/agent/jobs` already holds every submitted script — and the home
-  root stays the user's own.
+  directories, `spec.directory`) under
+  `~/agent/work/<descriptive-name>/`, never in the home-directory
+  root. That is this facility's agent work area: one visible place the user
+  can audit, on storage meant for job data. Fill in any `<...>` part of the
+  path as the notes above describe. Only the small rendered job scripts go
+  to `~/agent/jobs`; the home root stays the user's own.
 - Create a requested `spec.directory` with `fs_mkdir` **before** submission.
   Schedulers enter that directory before the script body and `pre_launch`
   runs, so a `mkdir` in `pre_launch` is too late.

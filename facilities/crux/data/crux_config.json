@@ -1,4 +1,5 @@
 {
+  "agent_work_dir": "/eagle/projects/<project>/<user>/agent/work",
   "machine": "Crux",
   "site": "Argonne Leadership Computing Facility (ALCF), Argonne National Laboratory",
   "verification": {

@@ -31,7 +31,7 @@ Every tool call in this skill uses `facility="rikyu"`.
    {
      "name": "train-vit",
      "executable": "module load nvhpc-hpcx && mpirun -np 2 python train.py",
-     "directory": "/home/<user>/experiments/vit",
+     "directory": "/data1/<group>/<user>/agent/work/train-vit",
      "resources": {"gpus": 2, "processes_per_node": 2},
      "attributes": {"duration": "12:00:00", "queue_name": "gpu"}
    }
@@ -42,6 +42,18 @@ Every tool call in this skill uses `facility="rikyu"`.
    submission. `queued` with a `message` explains any wait. Once it runs, read
    `<workdir>/slurm-<job_id>.out` with `fs_tail` — take `workdir` from the
    status record rather than assuming `$HOME`.
+
+## Work lives in the group area, not home
+
+Stage source trees, inputs, run directories and outputs under
+`/data1/<group>/<user>/agent/work/<name>/`. `<group>` is the `rkp*` project group you
+charge (`get_projects`, or `id -Gn`) and `<user>` is the login name; create
+the directory with `fs_mkdir` first. Home is a 50 GB project quota that
+cannot be raised, and a run directory or two plus a container cache fills
+it — live, one account had 28 GB of `~/agent/work` and 9 GB of
+`~/.apptainer/cache`. Point container caches at the group area too
+(`APPTAINER_CACHEDIR=/data1/<group>/<user>/.apptainer_cache`). Check usage
+with `lfs quota -h -p $(lfs project -d $HOME | awk '{print $1}') /home`.
 
 ## MPI launch: use mpirun, not srun
 
@@ -213,8 +225,8 @@ launch section above.
   installs of compiled packages.
 - **Node-local scratch**: `/tmp` on the compute node, 1.5TB per requested
   GPU, xfs, auto-deleted when the job ends. Stage datasets/checkpoints
-  there for I/O-heavy work and copy results back to `/home/<user>` or the
-  group area (`/data1/<group>`) before the script exits.
+  there for I/O-heavy work and copy results back to the group area
+  (`/data1/<group>`) before the script exits.
 - **Interactive sessions**: `salloc`/`srun --pty` hold allocations open —
   use `run_command_on_cluster` only for short non-interactive checks;
   prefer batch jobs.
@@ -253,10 +265,12 @@ decision at 300 yen/GPU-hour. `RIKYU_ACCOUNT` or `defaults.account` in
   `get_facility(facility="rikyu")` (static limits) — don't guess.
 - Don't run heavy computation on the login node — submit a job instead.
 - Stage anything the cluster needs (source trees, inputs, uploads, run
-  directories) under `~/agent/work/<descriptive-name>/`, never in the
-  home-directory root. `~/agent/` is the agent's visible scratch area —
-  `~/agent/jobs` already holds every submitted script — and the home
-  root stays the user's own.
+  directories, `spec.directory`) under
+  `/data1/<group>/<user>/agent/work/<descriptive-name>/`, never in the home-directory
+  root. That is this facility's agent work area: one visible place the user
+  can audit, on storage meant for job data. Fill in any `<...>` part of the
+  path as the notes above describe. Only the small rendered job scripts go
+  to `~/agent/jobs`; the home root stays the user's own.
 - Create a requested `spec.directory` with `fs_mkdir` **before** submission.
   Schedulers enter that directory before the script body and `pre_launch`
   runs, so a `mkdir` in `pre_launch` is too late.
