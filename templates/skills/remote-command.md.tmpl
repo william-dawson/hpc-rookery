@@ -56,8 +56,10 @@ loaded modules, shell variables, and activated environments do **not** persist
 to the next call. Use explicit paths or repeat the minimal setup in a later
 command. If a workflow genuinely needs a long stateful script or heavy
 computation, create and submit a job instead of running it on the login node.
-Files a command sequence needs (uploads, source trees, outputs) live under
-`{{AGENT_WORK_DIR}}/…`, never in the home-directory root.
+Files a command sequence needs (uploads, source trees, outputs) live in
+this facility's agent work area, never in the home-directory root:
+
+`{{AGENT_WORK_DIR}}/…`
 
 ## Git-over-SSH authentication failures
 

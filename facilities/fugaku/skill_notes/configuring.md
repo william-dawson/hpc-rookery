@@ -18,9 +18,10 @@ facilities don't:
   `id` on the login node to see the account's real project groups.
   `{{ENV_PREFIX}}_GROUP` overrides the file.
 - `defaults.gfscache_volume` (e.g. `/vol0004`) declares the second-layer
-  storage volume a job will touch. Required whenever work goes outside
-  `$HOME`, including anything under Spack; omit it for jobs that stay in
-  `$HOME`. `{{ENV_PREFIX}}_GFSCACHE` overrides the file.
+  storage volume a job will touch. Agent work runs from the group data area
+  (`{{AGENT_WORK_DIR}}`), so set it to that volume; Spack needs it too.
+  `pjsub` rejects a job that touches second-layer storage without it.
+  `{{ENV_PREFIX}}_GFSCACHE` overrides the file.
 - **Resolve the group's data area at setup time.** Run `accountd -E` on
   the login node once the connection works: it lists each project group's
   `/vol0X0X/data/<group>/` path and quota. That output is the checked

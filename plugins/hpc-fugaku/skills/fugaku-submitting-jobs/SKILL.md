@@ -63,9 +63,12 @@ or `resources.gpu_cores_per_process`; both are rejected outright.
 
 ## Jobs run from the group data area, not `$HOME`
 
-Stage work and point `directory` under `/vol0n0m/data/<group>/<user>/agent/work/<name>/` for
-every job — read the volume number and group from `accountd -E` (below);
-`<user>` is the login name. Home (`/home/<user>`) is a 20 GiB per-user
+Stage work and point `directory` for every job under
+
+`/vol0n0m/data/<group>/<user>/agent/work/<name>/`
+
+Read the volume number and group from `accountd -E` (below); `<user>` is
+the login name. Home (`/home/<user>`) is a 20 GiB per-user
 area meant for code and scripts; the group data area carries ~5 TiB per group and is
 the intended job-execution space. Large outputs (matrix files, result
 archives) can exhaust the home quota mid-run. `pjsub`'s submit-time
@@ -163,13 +166,18 @@ tell the user and let them decide whether to spend points.
   `get_resources(facility="fugaku")` (live occupancy) and
   `get_facility(facility="fugaku")` (static limits) — don't guess.
 - Don't run heavy computation on the login node — submit a job instead.
-- Stage anything the cluster needs (source trees, inputs, uploads, run
-  directories, `spec.directory`) under
-  `/vol0n0m/data/<group>/<user>/agent/work/<descriptive-name>/`, never in the home-directory
-  root. That is this facility's agent work area: one visible place the user
-  can audit, on storage meant for job data. Fill in any `<...>` part of the
-  path as the notes above describe. Only the small rendered job scripts go
-  to `~/agent/jobs`; the home root stays the user's own.
+- **Where work goes.** This facility's agent work area is
+
+  `/vol0n0m/data/<group>/<user>/agent/work/`
+
+  Stage everything the cluster needs there, one `<descriptive-name>/`
+  directory per task: source trees, inputs, uploads and run directories.
+  If the path has `<...>` parts, fill them in as the notes above describe.
+  Never use the home-directory root.
+- **Set `spec.directory` to a directory in that work area for every real
+  job.** A job without one runs wherever the scheduler was invoked (the
+  home directory on most facilities) and writes its outputs there.
+  `~/agent/jobs` holds only the small rendered scripts.
 - Create a requested `spec.directory` with `fs_mkdir` **before** submission.
   Schedulers enter that directory before the script body and `pre_launch`
   runs, so a `mkdir` in `pre_launch` is too late.

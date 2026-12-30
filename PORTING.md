@@ -325,7 +325,9 @@ assumptions *before* writing a line of port code, not after.
   to miss: *where must a job run from* — is executing out of the home
   area forbidden outright, or merely quota-trapped? — and *what live
   command maps projects to their data-area paths*, so skills can read
-  the correct volume at runtime instead of hardcoding one.
+  the correct volume at runtime instead of hardcoding one. If home is too
+  small for job data, you will set `agent_work_dir` (§7, "Where agents put
+  their work").
 - **Software environment**: Lmod/environment-modules? Spack? Containers
   only? Conda/venv only? This shapes your guide, not your code.
 - **Login mechanics**: SSH hostname, how a new key gets registered (a web
@@ -790,7 +792,7 @@ string replacement):
 | `{{CONFIG_STEM}}` | `{{ENV_PREFIX}}` lowercased — the config filename stem, e.g. `~/.hpc-agent/rccs_cloud.json`. |
 | `{{CONFIG_EXAMPLE}}` | Your registered `config_example` as formatted JSON (§5a). **Template-only.** |
 | `{{SETUP_HELP}}` | Your registered `setup_help` text (§5a). **Template-only.** |
-| `{{AGENT_WORK_DIR}}` | Where agents stage work: `agent_work_dir` from your facts JSON (`<slug>_config.json`), else `~/agent/work`. Set it when home is too small for job data — e.g. RIKYU's `/data1/<group>/<user>/agent/work` — and say in your notes how to fill any `<...>` part. Also works inside `skill_notes/`. |
+| `{{AGENT_WORK_DIR}}` | Where agents stage work: `agent_work_dir` from your facts JSON (`<slug>_config.json`), else `~/agent/work`. See "Where agents put their work" below. Also works inside `skill_notes/`. |
 
 The last two come from your `register_facility(...)` call rather than from
 `facility.json`, deliberately: the same two values are what an unconfigured
@@ -821,6 +823,74 @@ and commits them back, so you don't have to remember. Do run it locally
 before you call the port done, though: the generated skill is what the
 agent actually reads, and it's worth seeing that your notes land where you
 expected.
+
+#### Where agents put their work — `agent_work_dir`
+
+By default agents stage everything (source trees, uploads, run
+directories, every job's `spec.directory`) under `~/agent/work/`, and the
+backend keeps rendered job scripts in `~/agent/jobs/`. Both are in home,
+and so is a job with no `spec.directory`, which on most backends runs in
+the home root.
+That suits a machine with a roomy home. It does not suit one whose home
+is a few tens of GB meant for dotfiles: agents fill it. On RIKYU, a live
+account's 50 GB home held 28 GB of `~/agent/work` and 9 GB of Apptainer
+cache.
+
+A quota warning in your notes does **not** fix this. The shared
+submitting-jobs and remote-command skills name the work area themselves,
+more prescriptively than your notes, and agents follow them. To move it,
+set it as data:
+
+1. **Pick the path.** It goes on storage meant for job data (a group or
+   project area), in a per-user folder, and ends in `agent/work`, so agent
+   files stay in one visible place. Use `<...>` placeholders for parts that
+   differ per user, and match the layout the machine already uses (look at
+   what is in the project area):
+
+   | facility | `agent_work_dir` |
+   |---|---|
+   | RIKYU | `/data1/<group>/<user>/agent/work` |
+   | Fugaku | `/vol0n0m/data/<group>/<user>/agent/work` |
+   | Crux | `/eagle/projects/<project>/<user>/agent/work` |
+
+2. **Add it to your facts JSON** (`data/<slug>_config.json`) as a
+   top-level key:
+
+   ```json
+   "agent_work_dir": "/data1/<group>/<user>/agent/work",
+   ```
+
+   `get_facility` returns it, the generator substitutes it into the
+   shared skills as `{{AGENT_WORK_DIR}}`, and `fs_upload`'s description
+   points agents at it. `tests/conformance.py` rejects a value that is in
+   home or doesn't end in `agent/work`. Leave the key out to keep the
+   `~/agent/work` default.
+
+3. **Tell the agent how to fill each placeholder**, in
+   `skill_notes/submitting-jobs.md`: which tool or command gives the
+   group or project (`get_projects`, `id -Gn`, `accountd -E`) and what
+   `<user>` is. Write `{{AGENT_WORK_DIR}}` rather than repeating the path,
+   so the notes can't drift from the facts.
+
+4. **Make every example use it.** An example JobSpec whose `directory` is
+   in home teaches the wrong habit; point it into the work area. Check
+   your other notes too (`configuring`, `monitoring-jobs`, `reference`)
+   for advice that assumes work stays in home, such as "copy results back
+   to home" or "omit this setting for jobs that run in `$HOME`".
+
+5. **Cover what the scheduler needs to reach that storage.** Some
+   schedulers must be told which filesystem a job touches: Fugaku's PJM
+   rejects a job without `gfscache_volume`, and Crux's PBS needs `eagle` in
+   `filesystems` (its default already includes it). Make sure the default
+   or your notes cover it, or every job in the work area fails.
+
+6. **Check it live** (§9): create the directory with `fs_mkdir`, upload a
+   file with `fs_upload`, then submit a tiny job whose `spec.directory` is
+   there and confirm it reads the file and writes output.
+
+Container and package caches (`APPTAINER_CACHEDIR`, pip, Spack) are the
+other big consumers of home. If your machine's defaults put them there,
+say in your notes where to point them instead.
 
 #### A workflow only your facility has
 
@@ -876,6 +946,11 @@ python scripts/check_wheel_data.py                # your data/ really ships in a
 .venv/bin/python tests/live_smoke.py              # read-only tier, every registered facility (live SSH)
 .venv/bin/python tests/live_smoke.py --job mymachine   # + submits a real tiny job on your facility
 ```
+
+If you set `agent_work_dir`, also check by hand that a job can run there:
+`fs_mkdir` a test directory in it, `fs_upload` a file, then submit a tiny
+job with `spec.directory` set to that directory and confirm it read the
+file and wrote its output (§7, "Where agents put their work", step 6).
 
 You don't strictly have to run the three `render_*` scripts — CI runs them on
 your pull request and commits the result back to your branch. Run them
@@ -958,7 +1033,7 @@ hard way here:
   `~/agent/` (the default `jobs_dir="agent/jobs"` already does this) — not
   scattered loose in `$HOME`, and not hidden in a dotfile directory either.
   If home is too small for job data, set `agent_work_dir` in your facts
-  JSON (see the `{{AGENT_WORK_DIR}}` token in §7) so the skills send work
+  JSON (§7, "Where agents put their work") so the skills send work
   to the group/project area instead; a quota warning in your notes alone is
   not enough, because the universal rule is more prescriptive and wins.
   This is a bias, not a restriction: honor any explicit path the user gives.

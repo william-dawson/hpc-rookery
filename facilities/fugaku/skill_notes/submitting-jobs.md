@@ -53,9 +53,12 @@ or `resources.gpu_cores_per_process`; both are rejected outright.
 
 ## Jobs run from the group data area, not `$HOME`
 
-Stage work and point `directory` under `{{AGENT_WORK_DIR}}/<name>/` for
-every job — read the volume number and group from `accountd -E` (below);
-`<user>` is the login name. Home (`/home/<user>`) is a 20 GiB per-user
+Stage work and point `directory` for every job under
+
+`{{AGENT_WORK_DIR}}/<name>/`
+
+Read the volume number and group from `accountd -E` (below); `<user>` is
+the login name. Home (`/home/<user>`) is a 20 GiB per-user
 area meant for code and scripts; the group data area carries ~5 TiB per group and is
 the intended job-execution space. Large outputs (matrix files, result
 archives) can exhaust the home quota mid-run. `pjsub`'s submit-time

@@ -35,10 +35,14 @@
 
 ## Work lives in the group area, not home
 
-Stage source trees, inputs, run directories and outputs under
-`{{AGENT_WORK_DIR}}/<name>/`. `<group>` is the `rkp*` project group you
-charge (`get_projects`, or `id -Gn`) and `<user>` is the login name; create
-the directory with `fs_mkdir` first. Home is a 50 GB project quota that
+Stage source trees, inputs, run directories and outputs, and set
+`spec.directory`, under
+
+`{{AGENT_WORK_DIR}}/<name>/`
+
+`<group>` is the `rkp*` project group you charge (`get_projects`, or
+`id -Gn`) and `<user>` is the login name; create the directory with
+`fs_mkdir` first. Home is a 50 GB project quota that
 cannot be raised, and a run directory or two plus a container cache fills
 it — live, one account had 28 GB of `~/agent/work` and 9 GB of
 `~/.apptainer/cache`. Point container caches at the group area too

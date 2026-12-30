@@ -56,9 +56,10 @@ FACILITY = config.register_facility(
         "one (#PJM -g), and the shared 'fugaku' group every account belongs\n"
         "to is denied job submission, so there is no usable fallback. Run\n"
         "`id` on the login node to see your real project groups.\n"
-        "Set defaults.gfscache_volume (e.g. /vol0004) if your work touches\n"
-        "second-layer storage outside $HOME, including Spack — it is\n"
-        "assigned per project. Leave it out for jobs that stay in $HOME."
+        "Set defaults.gfscache_volume (e.g. /vol0004) to your group's data\n"
+        "volume (accountd -E lists it): agent work runs from the group data\n"
+        "area, and pjsub rejects a job touching second-layer storage\n"
+        "without it. Spack needs it too."
     ),
 )
 

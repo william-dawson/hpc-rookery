@@ -42,9 +42,13 @@ PBS to do.
 Working directory and output: the backend submits from `~/agent/jobs`, so a
 job with no `spec.directory` runs there and its stdout/stderr land beside
 its script as `<name>.o<seq>` / `<name>.e<seq>` (the site forces streamed
-output). For real work, stage inputs/outputs under
-`{{AGENT_WORK_DIR}}/<name>/`, with `<project>` the allocation you charge
-(`get_projects`) — heavy I/O doesn't belong in the 50 GB home area. Projects
+output). For real work, stage inputs and outputs, and set `spec.directory`,
+under
+
+`{{AGENT_WORK_DIR}}/<name>/`
+
+with `<project>` the allocation you charge (`get_projects`) — heavy I/O
+doesn't belong in the 50 GB home area. Projects
 already keep one folder per user there; a job with `spec.directory` in it
 was verified live (2026-12-30), and the default
 `filesystems=home:eagle` already covers it. Containers
