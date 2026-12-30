@@ -49,7 +49,8 @@ official user guide is https://docs.r-ccs.riken.jp/rikyu/en/.
   partial node, all 144 cores and ~1,600 GB on a whole node. Even a CPU-only
   job must request GPUs (`--gpus=4N` for N nodes).
 - Max wall time **96 h** regardless of GPU count.
-- Storage: `/home/<user>` (50 GB), group area `/data1/<group>` (1 TB,
+- Storage: `/home/<user>` (plan for 5 GB: quota errors have been hit far
+  below the documented 50 GB), group area `/data1/<group>` (1 TB,
   PI-adjustable up to 100 TB in the portal), and node-local `/tmp` (1.5 TB
   per requested GPU, wiped when the job ends). **Nothing is backed up.**
 - x86_64 binaries, containers, and Python wheels will not run — the whole

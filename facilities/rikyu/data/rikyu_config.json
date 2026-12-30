@@ -62,8 +62,8 @@
   "storage": {
     "home": {
       "path": "/home/USER",
-      "quota": "50 GB",
-      "quota_note": "50 GB, and it cannot be enlarged — fine for dotfiles, scripts, source and small builds. Anything resembling a dataset, checkpoint, or build output belongs in the group area (/data1/GROUP, 1 TB) instead. Confirm live with the check_quota_cmd below if in doubt, rather than assuming.",
+      "quota": "Treat as 5 GB (official figure 50 GB)",
+      "quota_note": "The official guide says 50 GB, but users have hit quota errors well below that, so plan for 5 GB: dotfiles, small scripts, and configuration only. It cannot be enlarged. Anything resembling a dataset, checkpoint, or build output belongs in the group area (/data1/GROUP, 1 TB) instead. Confirm live with the check_quota_cmd below if in doubt, rather than assuming.",
       "filesystem": "Lustre",
       "backing": "1 PB SSD tier",
       "shared_across_nodes": true,
