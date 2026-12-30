@@ -1,9 +1,9 @@
 """Generic MCP tools for searching a facility's bundled documentation guide.
 
-Read-only and needs no SSH access. Uses the pre-built packaged index at
-config.docs_index_dir(facility) (chunks.json + optional embeddings.npy);
-queries are embedded against that facility's configured serving
-infrastructure when available, with automatic fallback to keyword search.
+Read-only and needs no SSH access. Uses the packaged chunks.json in
+config.docs_index_dir(facility). Queries are embedded at the endpoint the
+user's settings name (config.embed_settings), with automatic fallback to
+keyword search.
 
 These tools are deliberately *not* behind require_facility_configuration:
 the index ships with the package, so searching a facility's guide is how an
@@ -25,17 +25,16 @@ from functools import lru_cache
 from hpc_agent_core.mcp_server import MCPServer
 
 from hpc_agent_core import config
-from hpc_agent_core.rag.embed import get_client
 from hpc_agent_core.rag.store import DocsIndex
 
 
 @lru_cache(maxsize=None)
 def _index(facility: str) -> DocsIndex:
     fac = config.get_facility(facility)
-    # Cache the immutable packaged corpus, not its credential-bearing client.
-    # search_docs refreshes the client below so a key added/rotated in the
-    # user config takes effect without restarting this MCP server.
-    return DocsIndex(config.docs_index_dir(fac), embed_client=None)
+    # One per facility for the life of the server, so vectors are built once.
+    # Settings are not cached: search_docs resolves them on every call, so an
+    # edited config takes effect without restarting.
+    return DocsIndex(config.docs_index_dir(fac), fac.slug)
 
 
 def _format(result: dict) -> str:
@@ -69,25 +68,22 @@ def build(mcp: MCPServer) -> MCPServer:
         If this tool errors or returns no results, fall back to the inline
         facts in the active skill and note that docs were unavailable.
 
-        When results begin with `[search_method: bm25]`, inform the user
-        that keyword search was used because the embedding server could not
-        be reached. Results may miss semantically relevant sections that
-        don't share exact keywords with the query.
+        A first line in square brackets is something to tell the user: pass
+        on what it says. `[search_method: bm25; <reason>]` means keyword
+        search was used, for that reason (it is not always an unreachable
+        server), and results may miss relevant sections that share no exact
+        keywords with the query. `[docs_index: ...]` means the guide's search
+        vectors were created or rebuilt during this call.
 
         Args:
             facility: Facility slug, e.g. "rikyu".
             query: Natural-language question or keywords.
             top_k: Number of sections to return.
         """
-        results = _index(facility).search(
-            query, top_k=top_k, embed_client=get_client(facility),
-        )
-        if not results:
-            return "No matching documentation sections found."
-        sections = "\n\n---\n\n".join(_format(r) for r in results)
-        if results[0]["method"] == "bm25":
-            return f"[search_method: bm25]\n\n{sections}"
-        return sections
+        result = _index(facility).search(query, top_k, config.embed_settings(facility))
+        body = ("\n\n---\n\n".join(_format(r) for r in result.hits)
+                or "No matching documentation sections found.")
+        return f"{result.notice}\n\n{body}" if result.notice else body
 
     @mcp.tool()
     def list_doc_sections(facility: str) -> str:

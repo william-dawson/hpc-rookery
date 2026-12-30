@@ -22,7 +22,8 @@
         "git+https://github.com/william-dawson/hpc-rookery.git@main",
         "hpc-docs-mcp"
       ],
-      "env": {}
+      "env": {},
+      "env_vars": ["HPC_AGENT_EMBED_API_KEY"]
     }
   }
 }

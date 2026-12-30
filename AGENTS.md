@@ -242,11 +242,6 @@ HOME=$(mktemp -d) .venv/bin/python tests/notebook_client.py
 
 ### P3
 
-- **`rccs_cloud`'s embeddings are stale relative to its chunks.** The
-  MPICH guide edit regenerated `chunks.json` (last commit 2026-08-30) but
-  not `embeddings.npy` (2026-08-18). The shapes still match, so nothing
-  raises; semantic search just ranks on the old OpenMPI text. Re-run the
-  ingest and commit the `.npy`. **Verified** from git dates.
 - **`rccs_cloud` prose still says OpenMPI.** `skill_notes/submitting-jobs.md`
   now names `mpi/mpich-x86_64` but the sentence still reads "launch with
   `mpirun` (OpenMPI) instead", and the following paragraph's hostfile/PMI

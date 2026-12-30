@@ -82,6 +82,5 @@ orientation before the user has access.
 The docs index is built from this facility's bundled guide
 (`facilities/<dir>/data/`), an original hand-written write-up — never
 re-scraped from a live site. If it goes stale, edit the guide and rebuild:
-`python -m hpc_mcp.ingest roquo` (it falls back to a BM25-only index
-when no embedding key is configured), then commit the regenerated
+`python -m hpc_mcp.ingest roquo`, then commit the regenerated
 `docs_index/`.

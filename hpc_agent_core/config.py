@@ -24,7 +24,7 @@ module touches config:
         embed_model="bge-m3:567m",
     )
 
-Every other hpc_agent_core module (middleware, rag.embed, doctor) takes a
+The other hpc_agent_core modules (middleware, doctor) take a
 facility (a `Facility` instance or its slug — `resolve()` accepts either)
 rather than reading a process-wide global, which is what lets one
 `middleware.run_command(facility, cmd)` etc. work unmodified across every
@@ -36,14 +36,21 @@ file > the registered default. The config file lives at
 `<SLUG_UPPER>_CONFIG` overrides it to an arbitrary path. No credentials are
 stored in this module. SSH normally uses keys or a multiplexed connection; a
 user may instead point `computer.passfile` at a password file, whose contents
-are not read here. The only secret ever read here is an optional embedding API
-key, read per-call rather than cached, so a changed key takes effect without a
+are not read here.
+
+The embedding endpoint, model and key variable are user settings too, resolved
+together by embed_settings(): from the facility's config file, else from
+~/.hpc-agent/embedding.json (one endpoint for every facility), else the
+registered default. It names the variable holding the key and never handles
+the value. It is called on every search, so an edit takes effect without a
 restart.
 """
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 #: The full remotemanager Computer/URL/Script constructor surface a facility
@@ -319,17 +326,172 @@ def ssh_host(facility: "Facility | str") -> str:
             or fac.default_host)
 
 
-def embed_api_key(facility: "Facility | str") -> str:
-    """API key for the facility's embedding endpoint (the only
-    user-configurable embedding setting — model/base_url are fixed per
-    facility). Resolved in order: <SLUG_UPPER>_EMBED_API_KEY, then the
-    shared RCCS_EMBED_API_KEY (a common fallback across RIKEN R-CCS
-    facilities that point at the same endpoint), then embedding.api_key in
-    the config file. Empty string means no auth header is sent."""
+_EMBED_SETTING_NAMES = ("embed_base_url", "embed_model", "embed_api_key_name")
+
+#: Where the key of a user-chosen endpoint is looked up when the user names no
+#: variable. Never offered to a registered endpoint: it was not meant for it.
+_DEFAULT_EMBED_KEY_NAME = "HPC_AGENT_EMBED_API_KEY"
+
+
+@dataclass(frozen=True)
+class EmbedSettings:
+    """One embedding endpoint, or why there is none. A non-empty `problem`
+    means no request may be sent.
+
+    `source` is the file to look in, or "facility default". `key_name` is the
+    environment variable whose value is the key, empty when none is to be sent;
+    alongside a `problem`, the variable that was expected. Whoever sends the
+    request reads it: no key is held here.
+    """
+    base_url: str = ""
+    model: str = ""
+    key_name: str = ""
+    source: str = ""
+    problem: str = ""
+
+
+def shared_embedding_path() -> Path:
+    """The user's endpoint settings for every facility (may not exist)."""
+    return Path.home() / ".hpc-agent" / "embedding.json"
+
+
+def embed_settings(facility: "Facility | str") -> EmbedSettings:
+    """The embedding endpoint to use for `facility`. Read at call time.
+
+    Endpoint, model and variable name always come from one block, so a key is
+    never sent to a host it was not meant for; an invalid block is reported
+    rather than skipped. A broken file never raises, because docs search must
+    still be able to fall back to keywords. Problems name the file and JSON key
+    but never quote a rejected value, which may be a secret.
+    """
     fac = resolve(facility)
-    return (os.environ.get(f"{fac.env_prefix}_EMBED_API_KEY")
-            or os.environ.get("RCCS_EMBED_API_KEY")
-            or _section(fac, "embedding").get("api_key") or "")
+
+    def unusable(source: "Path | str", problem: str) -> EmbedSettings:
+        return EmbedSettings(source=str(source), problem=problem)
+
+    def dangling(file: Path) -> bool:
+        # Opening one says "not found", but the user did mean to configure.
+        return os.path.islink(file) and not os.path.exists(file)
+
+    try:
+        path = config_path(fac)
+    except Exception:
+        return unusable("", f"The settings file for {fac.slug} cannot be located: "
+                            f"check HOME and {fac.env_prefix}_CONFIG.")
+
+    # The parser's own message is dropped: it can quote the file.
+    try:
+        contents = file_config(fac)
+    except Exception:
+        return unusable(path, f"{path} could not be read as JSON.")
+    if not isinstance(contents, dict):
+        return unusable(path, f"{path} must hold a JSON object.")
+    if not contents and dangling(path):
+        return unusable(path, f"{path} is a link to a missing file.")
+    if any(k.startswith("embed_") and v is not None for k, v in contents.items()):
+        return unusable(path, f'Settings named "embed_..." in {path} belong inside '
+                              'its "embedding" object.')
+    block = contents.get("embedding")
+    if block is not None and not isinstance(block, dict):
+        return unusable(path, f'"embedding" in {path} must be a JSON object.')
+    if block and any(v is not None for v in block.values()):
+        return _user_embed_settings(block, path, "embedding.")
+
+    try:
+        shared = shared_embedding_path()
+    except Exception:
+        return unusable("", "The shared embedding settings file cannot be located: "
+                            "check HOME.")
+    try:
+        with open(shared, encoding="utf-8") as f:
+            contents = json.load(f)
+    except FileNotFoundError:
+        if dangling(shared):
+            return unusable(shared, f"{shared} is a link to a missing file.")
+        return _registered_embed_settings(fac)
+    except Exception:
+        return unusable(shared, f"{shared} could not be read as JSON.")
+    if not isinstance(contents, dict):
+        return unusable(shared, f"{shared} must hold a JSON object.")
+    return _user_embed_settings(contents, shared, "")
+
+
+def _is_endpoint_url(url) -> bool:
+    """An http(s) URL with a host and nothing that could hold a secret, since
+    it is displayed and stored."""
+    # urlsplit silently drops some whitespace, and an empty "?" or "#".
+    if not isinstance(url, str) or not url.isprintable() or set(" ?#") & set(url):
+        return False
+    try:
+        parts = urlsplit(url)
+        parts.port  # raises on a port that is not a number
+    except ValueError:
+        return False
+    return (parts.scheme in ("http", "https") and bool(parts.hostname)
+            # "%40" and "%3A" would hide user info from the "@" test.
+            and not set("@%") & set(parts.netloc))
+
+
+def _user_embed_settings(block: dict, path: Path, where: str) -> EmbedSettings:
+    """Validate one user-written block; `where` prefixes its keys in messages."""
+    def unusable(key: str, must: str) -> EmbedSettings:
+        return EmbedSettings(source=str(path), problem=f'"{where}{key}" in {path} {must}.')
+
+    # Catches misspellings, and anything else that does not belong in the file.
+    # The unknown name is not repeated: it may itself be a secret.
+    if any(v is not None and k not in _EMBED_SETTING_NAMES for k, v in block.items()):
+        place = f'The "embedding" block in {path}' if where else str(path)
+        allowed = ", ".join(f'"{n}"' for n in _EMBED_SETTING_NAMES)
+        return EmbedSettings(source=str(path),
+                             problem=f"{place} may hold only these settings: {allowed}. "
+                                     '"embed_api_key_name" is the name of an environment '
+                                     "variable, not a key.")
+
+    url = block.get("embed_base_url")
+    if not _is_endpoint_url(url):
+        return unusable("embed_base_url", "must be an http(s) URL with a host and "
+                        "no user info, query or fragment")
+    model = block.get("embed_model")
+    model = model.strip() if isinstance(model, str) else ""
+    if not model or not model.isprintable():
+        return unusable("embed_model", "must be a non-empty string of printable characters")
+    name = block.get("embed_api_key_name")
+    if name is not None and not (isinstance(name, str)
+                                 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)):
+        return unusable("embed_api_key_name", "must be an environment variable name")
+    # A variable is only ever tested for being set: its value is not ours.
+    if name and not os.environ.get(name):
+        # A key pasted here by mistake passes for a variable name, so only a
+        # conventionally spelled one is repeated.
+        shown = name if re.fullmatch(r"[A-Z_][A-Z0-9_]*", name) else ""
+        field_at = f'"{where}embed_api_key_name" in {path}'
+        return EmbedSettings(
+            source=str(path), key_name=shown,
+            problem=(f"{shown}, named by {field_at}, is unset or empty." if shown else
+                     f"The variable named by {field_at} is not set."))
+    if not name and os.environ.get(_DEFAULT_EMBED_KEY_NAME):
+        name = _DEFAULT_EMBED_KEY_NAME
+    # No variable at all is fine: local servers need no key.
+    return EmbedSettings(base_url=url.rstrip("/"), model=model,
+                         key_name=name or "", source=str(path))
+
+
+def _registered_embed_settings(fac: Facility) -> EmbedSettings:
+    """The facility's own endpoint, for a user who has chosen none."""
+    if not (fac.embed_base_url and fac.embed_model):
+        shared = shared_embedding_path()
+        return EmbedSettings(
+            source=str(shared),
+            problem='No embedding endpoint is configured: set "embed_base_url" '
+                    f'and "embed_model" in {shared}.')
+    own = f"{fac.env_prefix}_EMBED_API_KEY"
+    key_name = next((n for n in (own, "RCCS_EMBED_API_KEY") if os.environ.get(n)), "")
+    if not key_name:
+        return EmbedSettings(
+            source="facility default", key_name=own,
+            problem=f"No key for the default embedding endpoint: set {own}.")
+    return EmbedSettings(base_url=fac.embed_base_url.rstrip("/"), model=fac.embed_model,
+                         key_name=key_name, source="facility default")
 
 
 def docs_source(facility: "Facility | str") -> Path:
@@ -348,8 +510,7 @@ def load_facts(facility: "Facility | str") -> dict:
 
 
 def docs_index_dir(facility: "Facility | str") -> Path:
-    """Directory for the built docs index (chunks.json + optional
-    embeddings.npy)."""
+    """Directory for the built docs index (chunks.json)."""
     fac = resolve(facility)
     return Path(os.environ.get(f"{fac.env_prefix}_DOCS_INDEX", fac.data_dir / "docs_index"))
 

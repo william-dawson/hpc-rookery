@@ -173,7 +173,7 @@ Why each file is in the list:
 |---|---|
 | `plugins/hpc/.mcp.json` | **The one that matters.** Hand-maintained (not generated); this is the file harnesses actually load, so the fork's server is never started. |
 | `scripts/render_plugins.py` | Generates `plugins/hpc/mcp.json` and every plugin manifest's `repository`; the next render silently reverts a hand edit of those. |
-| `templates/skills/{configuring,reproducing}.md.tmpl` | Every facility's `hpc-doctor`/ingest commands and notebook `pinned_params(...)` would run upstream code. A hand edit of the generated `SKILL.md` is overwritten (and CI's generated-output check fails). |
+| `templates/skills/{configuring,reproducing}.md.tmpl` | Every facility's `hpc-doctor` and docs-server commands and notebook `pinned_params(...)` would run upstream code. A hand edit of the generated `SKILL.md` is overwritten (and CI's generated-output check fails). |
 | `pi/extension.ts`, `opencode/src/index.ts` | The Pi and OpenCode targets carry their own copy of the install URL. |
 | `tests/notebook_client.py` | Asserts the pinned URL. |
 | `package.json`, `pyproject.toml`, READMEs | Package metadata and install commands point users at the fork. |
@@ -858,9 +858,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/python -m hpc_mcp.ingest mymachine
 ```
 
-This writes `facilities/mymachine/data/docs_index/chunks.json` (+
-`embeddings.npy` if an embedding key is configured for that facility).
-Commit both.
+This writes `facilities/mymachine/data/docs_index/chunks.json`. Commit it.
 
 ## 9. Validate before calling the port done
 
