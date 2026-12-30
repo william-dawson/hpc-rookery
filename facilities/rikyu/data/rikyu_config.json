@@ -1,11 +1,11 @@
 {
   "machine": "RIKYU",
   "site": "RIKEN Center for Computational Science (R-CCS)",
-  "status": "Early Access Phase 2 (scheduled through end of September 2026)",
+  "status": "Production operation since October 2026 (Early Access Phase 2 ran July-September 2026)",
   "login": {
     "ssh_host": "login.rikyu.r-ccs.riken.jp",
     "methods": ["ssh", "open_ondemand"],
-    "key_registration": "Open OnDemand web portal -> launch 'SSH Public Key' -> paste public key under 'Add a Public Key'",
+    "key_registration": "RIKYU Portal (https://portal.rikyu.r-ccs.riken.jp/en/) -> SSH Keys",
     "recommended_key_types": ["ed25519", "ecdsa-nistp521", "rsa-2048-or-more"]
   },
   "scheduler": {
@@ -41,30 +41,31 @@
     "gpus_total": 1600,
     "fp64_performance": "64.160 PFLOPS",
     "fp8_performance": "15.539 EFLOPS",
-    "high_speed_storage": "2 PB SSD",
+    "high_speed_storage": "1 PB SSD",
     "large_capacity_storage": "10 PB HDD"
   },
   "job_resources": {
-    "supported_gpu_counts": [1, 2, 3, 4, 8, 12, 16],
+    "gpu_count_rule": "1, 2, or 3 GPUs (one node), or any multiple of 4 (4 GPUs per node, so N/4 whole nodes). No upper limit is enforced here; the scheduler enforces the partition's current maximum.",
+    "gpus_per_node": 4,
+    "cpu_cores_per_gpu": 32,
+    "cpu_cores_per_full_node": 144,
+    "mem_per_gpu_gb": 400,
     "max_wall_time": "96:00:00",
-    "note": "Node count, max CPU cores/node, and max memory/node all follow deterministically from the requested GPU count (4 GPUs/node) - see table.",
-    "table": [
-      {"gpus": 1, "nodes": 1, "max_cpu_cores_per_node": 36, "max_mem_per_node_gb": 400},
-      {"gpus": 2, "nodes": 1, "max_cpu_cores_per_node": 72, "max_mem_per_node_gb": 800},
-      {"gpus": 3, "nodes": 1, "max_cpu_cores_per_node": 108, "max_mem_per_node_gb": 1200},
+    "note": "Node count, max CPU cores/node, and max memory/node all follow deterministically from the requested GPU count: under 4 GPUs, one node with 32 cores and 400 GB combined memory per GPU; at 4 or more, N/4 whole nodes each capped at 144 cores and 1600 GB. A job that uses no GPUs must still request them: --gpus=4N for N nodes. RIKYU says a per-job GPU maximum may be introduced later depending on congestion.",
+    "examples": [
+      {"gpus": 1, "nodes": 1, "max_cpu_cores_per_node": 32, "max_mem_per_node_gb": 400},
+      {"gpus": 3, "nodes": 1, "max_cpu_cores_per_node": 96, "max_mem_per_node_gb": 1200},
       {"gpus": 4, "nodes": 1, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600},
-      {"gpus": 8, "nodes": 2, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600},
-      {"gpus": 12, "nodes": 3, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600},
-      {"gpus": 16, "nodes": 4, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600}
+      {"gpus": 32, "nodes": 8, "max_cpu_cores_per_node": 144, "max_mem_per_node_gb": 1600}
     ]
   },
   "storage": {
     "home": {
       "path": "/home/USER",
-      "quota": "5 GB",
-      "quota_note": "5 GB is genuinely small — dotfiles, small scripts, and configuration only. Anything resembling a dataset, checkpoint, or build output belongs in the group area (/data1/GROUP, 1 TB) instead. Confirm live with the check_quota_cmd below if in doubt, rather than assuming.",
+      "quota": "Treat as 5 GB (official figure 50 GB)",
+      "quota_note": "The official guide says 50 GB, but users have hit quota errors well below that, so plan for 5 GB: dotfiles, small scripts, and configuration only. It cannot be enlarged. Anything resembling a dataset, checkpoint, or build output belongs in the group area (/data1/GROUP, 1 TB) instead. Confirm live with the check_quota_cmd below if in doubt, rather than assuming.",
       "filesystem": "Lustre",
-      "backing": "2 PB SSD tier",
+      "backing": "1 PB SSD tier",
       "shared_across_nodes": true,
       "access": "owner only",
       "check_quota_cmd": "lfs quota -h -p `lfs project -d $HOME | awk '{print $1}'` /home"
@@ -72,6 +73,7 @@
     "group": {
       "path": "/data1/GROUP",
       "quota": "1 TB per group",
+      "quota_change": "Self-service by the project PI or SubPI in the RIKYU Portal (Usage -> CHANGE QUOTA), in 1 TB steps up to 100 TB; increases apply in 5-10 minutes, decreases on the 1st of the next month. Beyond 100 TB, or inode limits: support ticket.",
       "filesystem": "Lustre",
       "backing": "10 PB HDD tier",
       "shared_across_nodes": true,
@@ -111,5 +113,5 @@
     "hpcx_mpi_packages": ["quantum-espresso", "gromacs"],
     "note": "GPU-enabled software list can be updated by the system - always confirm with 'spack find -x' rather than trusting this static list alone. Loading a GPU package does not itself allocate GPUs - request them in the Slurm job (#SBATCH --gpus=N)."
   },
-  "account_application": "RIKYU Account Application System (RAAS); Early Access Phase 2 is available to ARiSE users, members of accepted SPReAD1000 projects, and RIKEN members."
+  "account_application": "RIKYU Account Application System (RAAS); available to ARiSE users, members of accepted SPReAD1000 projects, and RIKEN members."
 }

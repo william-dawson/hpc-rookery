@@ -36,7 +36,7 @@ handling noted below.
 
 - **x86_64 binary on aarch64 nodes** → "Exec format error" in output.
 - **OOM** → `native_state` OUT_OF_MEMORY; the fix is requesting more GPUs
-  (each one brings 36 more CPU cores and ~400GB more memory as a fixed
+  (each one brings ~400GB more memory, and more CPU cores, as a fixed
   bundle — you can't raise memory independently of GPU count).
 - **Time limit** → `native_state` TIMEOUT; raise `duration` (max 96h —
   there's no longer-running exception).

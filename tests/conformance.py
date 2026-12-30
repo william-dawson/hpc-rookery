@@ -172,11 +172,28 @@ def check_facility(slug: str) -> None:
         """
         if slug != "rikyu":
             return
+        valid_specs = [
+            {"gpus": 3},
+            {"gpus": 20},            # past the old 16-GPU cap
+            {"gpus": 64, "node_count": 16},
+            {"gpus": 2, "cpu_cores_per_process": 64},
+            {"gpus": 4, "cpu_cores_per_process": 144},  # whole node: all cores
+        ]
+        for resources in valid_specs:
+            backend.validate_spec(JobSpec(
+                executable="true", resources=resources,
+                attributes={"queue_name": "gpu"},
+            ))
+
         invalid_specs = [
             {"gpus": 5},
+            {"gpus": 18},            # not a whole number of 4-GPU nodes
             {"gpus": 8, "node_count": 1},
-            {"gpus": 1, "cpu_cores_per_process": 37},
+            {"gpus": 32, "node_count": 4},
+            {"gpus": 1, "cpu_cores_per_process": 33},
+            {"gpus": 3, "cpu_cores_per_process": 97},
             {"gpus": 1, "memory": 401 * 1024**3},
+            {"gpus": 40, "memory": 1601 * 1024**3},
         ]
         for resources in invalid_specs:
             spec = JobSpec(
