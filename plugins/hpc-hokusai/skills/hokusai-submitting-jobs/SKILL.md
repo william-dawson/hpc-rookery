@@ -99,11 +99,18 @@ something reaches the web through the front-end proxy at
   `get_resources(facility="hokusai")` (live occupancy) and
   `get_facility(facility="hokusai")` (static limits) — don't guess.
 - Don't run heavy computation on the login node — submit a job instead.
-- Stage anything the cluster needs (source trees, inputs, uploads, run
-  directories) under `~/agent/work/<descriptive-name>/`, never in the
-  home-directory root. `~/agent/` is the agent's visible scratch area —
-  `~/agent/jobs` already holds every submitted script — and the home
-  root stays the user's own.
+- **Where work goes.** This facility's agent work area is
+
+  `~/agent/work/`
+
+  Stage everything the cluster needs there, one `<descriptive-name>/`
+  directory per task: source trees, inputs, uploads and run directories.
+  If the path has `<...>` parts, fill them in as the notes above describe.
+  Never use the home-directory root.
+- **Set `spec.directory` to a directory in that work area for every real
+  job.** A job without one runs wherever the scheduler was invoked (the
+  home directory on most facilities) and writes its outputs there.
+  `~/agent/jobs` holds only the small rendered scripts.
 - Create a requested `spec.directory` with `fs_mkdir` **before** submission.
   Schedulers enter that directory before the script body and `pre_launch`
   runs, so a `mkdir` in `pre_launch` is too late.

@@ -41,7 +41,7 @@ handling noted below.
 - **Time limit** → `native_state` TIMEOUT; raise `duration` (max 96h —
   there's no longer-running exception).
 - **Lost scratch output** → results written to `/tmp` on the compute node
-  but not copied back to `/home/<user>` or `/data1/<group>` before the job
+  but not copied back to the group area (`/data1/<group>`) before the job
   ended are unrecoverable.
 
 The exact script that was submitted is kept in `~/agent/jobs/` —

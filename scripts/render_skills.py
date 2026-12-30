@@ -12,6 +12,8 @@ rigid multi-slot template.
 Inputs (per facility, from facilities/<dir>/):
   facility.json           slug, display_name (also used by
                            render_facility_tables.py)
+  data/<slug>_config.json  optional "agent_work_dir" -> {{AGENT_WORK_DIR}}
+                           (default ~/agent/work): where agents stage work.
   skill_notes/<workflow>.md   freely-authored markdown dropped verbatim into
                            that workflow's {{FACILITY_NOTES}} placeholder.
                            Optional — a missing file falls back to a short
@@ -47,6 +49,11 @@ from hpc_agent_core import config as _config  # noqa: E402
 
 TEMPLATES_DIR = ROOT / "templates" / "skills"
 PLUGINS_DIR = ROOT / "plugins"
+
+# Where agents stage work when a facility doesn't say otherwise. A facility
+# whose home is too small for job data sets "agent_work_dir" in its facts
+# JSON (the same data get_facility returns), and the templates name that.
+DEFAULT_AGENT_WORK_DIR = "~/agent/work"
 
 _FALLBACK_NOTES = (
     "_No facility-specific notes yet for this workflow — see "
@@ -87,6 +94,7 @@ def render_one(template_text: str, fac: dict, workflow: str) -> str:
     # runtime (config.setup_instructions). Hardcoding them in the template
     # is how those two drift apart.
     registered = _config.get_facility(slug)
+    work_dir = _config.load_facts(slug).get("agent_work_dir", DEFAULT_AGENT_WORK_DIR)
     config_example = json.dumps(registered.config_example, indent=2)
     setup_help = registered.setup_help or (
         "_No machine-specific setup notes registered for this facility._"
@@ -95,6 +103,7 @@ def render_one(template_text: str, fac: dict, workflow: str) -> str:
     text = template_text.replace("{{FACILITY_NOTES}}", notes)
     text = text.replace("{{CONFIG_EXAMPLE}}", config_example)
     text = text.replace("{{SETUP_HELP}}", setup_help)
+    text = text.replace("{{AGENT_WORK_DIR}}", work_dir)
     text = text.replace("{{SLUG}}", slug)
     text = text.replace("{{DISPLAY_NAME}}", fac["display_name"])
     text = text.replace("{{ENV_PREFIX}}", env_prefix)

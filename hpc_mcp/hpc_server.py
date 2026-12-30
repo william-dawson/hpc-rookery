@@ -101,7 +101,8 @@ def get_facilities() -> list[dict]:
 # that is how an agent orients someone who has not set up yet.
 def get_facility(facility: str) -> dict:
     """Static facts for one facility: partitions, the resource-limit table,
-    storage tiers, modules, and Spack. (IRI: GET /api/v1/facility)
+    storage tiers, modules, Spack, and (when home is too small for job
+    data) `agent_work_dir`, where to stage work. (IRI: GET /api/v1/facility)
 
     Args:
         facility: Facility slug, e.g. "rikyu". See get_facilities().
@@ -370,8 +371,9 @@ def fs_upload(facility: str, local_path: str, remote_path: str) -> dict:
     """Upload a local file to a facility via rsync (falling back to scp),
     with a SHA-256 verification of the transfer. (IRI: POST /api/v1/filesystem/upload/{resource_id} — deviation: rsync/scp)
 
-    Stage uploads under `~/agent/work/...` (the agent's visible scratch
-    area), never in the home-directory root."""
+    Stage uploads under the facility's agent work area — the
+    `agent_work_dir` in get_facility(facility) when present, else
+    `~/agent/work/...` — never in the home-directory root."""
     return upload_file(facility, Path(local_path), remote_path)
 
 

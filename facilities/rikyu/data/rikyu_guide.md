@@ -127,9 +127,9 @@ no separate short-queue/long-queue split with different limits.
 Three tiers, each with a different purpose:
 
 - **Home** (`/home/USERNAME`, Lustre, SSD-backed): your own small files,
-  dotfiles, and configuration only. The official guide gives a 50 GB quota,
-  but users have hit quota errors well below that, so plan for about 5 GB.
-  The quota cannot be enlarged. Do not stage datasets, checkpoints, or build
+  dotfiles, and configuration only. The quota is 50 GB, cannot be
+  enlarged, and fills faster than it sounds: on one account, run
+  directories (28 GB) and the Apptainer cache (9 GB) used it up. Do not stage datasets, checkpoints, or build
   artifacts here; use the group area, and check quota live
   (`lfs quota -h -p ...`) before assuming there's room for something new.
 - **Group** (`/data1/GROUPNAME`, 1 TB per group, Lustre, HDD-backed):
@@ -226,9 +226,9 @@ users; plan for both up front.
 
 **First: pulls stage blobs in your home directory.** `singularity pull`
 downloads OCI layers into `~/.apptainer/cache/blob/` before assembling the
-SIF. Home quota errors have been seen at a few GB (plan for 5 GB, though
-the official figure is 50 GB), so any sizeable image fails late in the pull
-with `disk quota exceeded` — after the wasted transfer has also filled your
+SIF. Home's 50 GB is shared with everything else you keep there, so a
+large image, or a few medium ones, fails late in the pull with
+`disk quota exceeded` — after the wasted transfer has also filled your
 home quota. Point the cache and temp dirs at the group
 area instead, and clean the partial blobs out of home:
 

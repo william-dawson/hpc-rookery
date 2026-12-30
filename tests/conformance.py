@@ -89,7 +89,15 @@ def check_facility(slug: str) -> None:
         assert (fac.data_dir / "docs_index" / "chunks.json").exists(), "docs index missing"
 
     def facts_load():
-        assert config.load_facts(slug), "facts JSON is empty"
+        facts = config.load_facts(slug)
+        assert facts, "facts JSON is empty"
+        work_dir = facts.get("agent_work_dir")
+        if work_dir is not None:
+            # Still one visible agent directory, just on roomier storage.
+            assert isinstance(work_dir, str) and work_dir.rstrip("/").endswith("agent/work"), \
+                f"agent_work_dir must be a path ending in agent/work, got {work_dir!r}"
+            assert not work_dir.startswith(("~", "/home", "$HOME")), \
+                f"agent_work_dir {work_dir!r} is in home; omit it to use the ~/agent/work default"
 
     def apply_defaults_is_idempotent():
         """Running apply_defaults twice must not change the result — it's

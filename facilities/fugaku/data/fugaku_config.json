@@ -1,4 +1,5 @@
 {
+  "agent_work_dir": "/vol0n0m/data/<group>/<user>/agent/work",
   "machine": "Fugaku",
   "site": "RIKEN Center for Computational Science (R-CCS)",
   "hardware": {

@@ -35,9 +35,10 @@ Set defaults.group to your project group: every Fugaku job needs
 one (#PJM -g), and the shared 'fugaku' group every account belongs
 to is denied job submission, so there is no usable fallback. Run
 `id` on the login node to see your real project groups.
-Set defaults.gfscache_volume (e.g. /vol0004) if your work touches
-second-layer storage outside $HOME, including Spack — it is
-assigned per project. Leave it out for jobs that stay in $HOME.
+Set defaults.gfscache_volume (e.g. /vol0004) to your group's data
+volume (accountd -E lists it): agent work runs from the group data
+area, and pjsub rejects a job touching second-layer storage
+without it. Spack needs it too.
 
 ## Guided setup — interview the user, then write the file
 
@@ -66,9 +67,10 @@ facilities don't:
   `id` on the login node to see the account's real project groups.
   `FUGAKU_GROUP` overrides the file.
 - `defaults.gfscache_volume` (e.g. `/vol0004`) declares the second-layer
-  storage volume a job will touch. Required whenever work goes outside
-  `$HOME`, including anything under Spack; omit it for jobs that stay in
-  `$HOME`. `FUGAKU_GFSCACHE` overrides the file.
+  storage volume a job will touch. Agent work runs from the group data area
+  (`/vol0n0m/data/<group>/<user>/agent/work`), so set it to that volume; Spack needs it too.
+  `pjsub` rejects a job that touches second-layer storage without it.
+  `FUGAKU_GFSCACHE` overrides the file.
 - **Resolve the group's data area at setup time.** Run `accountd -E` on
   the login node once the connection works: it lists each project group's
   `/vol0X0X/data/<group>/` path and quota. That output is the checked

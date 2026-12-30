@@ -21,7 +21,7 @@
    {
      "name": "train-vit",
      "executable": "module load nvhpc-hpcx && mpirun -np 2 python train.py",
-     "directory": "/home/<user>/experiments/vit",
+     "directory": "/data1/<group>/<user>/agent/work/train-vit",
      "resources": {"gpus": 2, "processes_per_node": 2},
      "attributes": {"duration": "12:00:00", "queue_name": "gpu"}
    }
@@ -32,6 +32,22 @@
    submission. `queued` with a `message` explains any wait. Once it runs, read
    `<workdir>/slurm-<job_id>.out` with `fs_tail` — take `workdir` from the
    status record rather than assuming `$HOME`.
+
+## Work lives in the group area, not home
+
+Stage source trees, inputs, run directories and outputs, and set
+`spec.directory`, under
+
+`{{AGENT_WORK_DIR}}/<name>/`
+
+`<group>` is the `rkp*` project group you charge (`get_projects`, or
+`id -Gn`) and `<user>` is the login name; create the directory with
+`fs_mkdir` first. Home is a 50 GB project quota that
+cannot be raised, and a run directory or two plus a container cache fills
+it — live, one account had 28 GB of `~/agent/work` and 9 GB of
+`~/.apptainer/cache`. Point container caches at the group area too
+(`APPTAINER_CACHEDIR=/data1/<group>/<user>/.apptainer_cache`). Check usage
+with `lfs quota -h -p $(lfs project -d $HOME | awk '{print $1}') /home`.
 
 ## MPI launch: use mpirun, not srun
 
@@ -203,8 +219,8 @@ launch section above.
   installs of compiled packages.
 - **Node-local scratch**: `/tmp` on the compute node, 1.5TB per requested
   GPU, xfs, auto-deleted when the job ends. Stage datasets/checkpoints
-  there for I/O-heavy work and copy results back to `/home/<user>` or the
-  group area (`/data1/<group>`) before the script exits.
+  there for I/O-heavy work and copy results back to the group area
+  (`/data1/<group>`) before the script exits.
 - **Interactive sessions**: `salloc`/`srun --pty` hold allocations open —
   use `run_command_on_cluster` only for short non-interactive checks;
   prefer batch jobs.

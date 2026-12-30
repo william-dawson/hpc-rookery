@@ -52,9 +52,16 @@ PBS to do.
 Working directory and output: the backend submits from `~/agent/jobs`, so a
 job with no `spec.directory` runs there and its stdout/stderr land beside
 its script as `<name>.o<seq>` / `<name>.e<seq>` (the site forces streamed
-output). For real work, stage inputs/outputs under
-`/eagle/projects/<project>/...` — heavy I/O doesn't belong in the 50 GB
-home area — or under `~/agent/work/<name>/` for small things. Containers
+output). For real work, stage inputs and outputs, and set `spec.directory`,
+under
+
+`/eagle/projects/<project>/<user>/agent/work/<name>/`
+
+with `<project>` the allocation you charge (`get_projects`) — heavy I/O
+doesn't belong in the 50 GB home area. Projects
+already keep one folder per user there; a job with `spec.directory` in it
+was verified live (2026-12-30), and the default
+`filesystems=home:eagle` already covers it. Containers
 aren't supported on Crux yet (Apptainer is planned, not present); build
 natively with the `PrgEnv-*` modules and `cc`/`CC`/`ftn` wrappers, or a
 `python3 -m venv`. Outbound internet needs the site proxy
@@ -72,11 +79,18 @@ natively with the `PrgEnv-*` modules and `cc`/`CC`/`ftn` wrappers, or a
   `get_resources(facility="crux")` (live occupancy) and
   `get_facility(facility="crux")` (static limits) — don't guess.
 - Don't run heavy computation on the login node — submit a job instead.
-- Stage anything the cluster needs (source trees, inputs, uploads, run
-  directories) under `~/agent/work/<descriptive-name>/`, never in the
-  home-directory root. `~/agent/` is the agent's visible scratch area —
-  `~/agent/jobs` already holds every submitted script — and the home
-  root stays the user's own.
+- **Where work goes.** This facility's agent work area is
+
+  `/eagle/projects/<project>/<user>/agent/work/`
+
+  Stage everything the cluster needs there, one `<descriptive-name>/`
+  directory per task: source trees, inputs, uploads and run directories.
+  If the path has `<...>` parts, fill them in as the notes above describe.
+  Never use the home-directory root.
+- **Set `spec.directory` to a directory in that work area for every real
+  job.** A job without one runs wherever the scheduler was invoked (the
+  home directory on most facilities) and writes its outputs there.
+  `~/agent/jobs` holds only the small rendered scripts.
 - Create a requested `spec.directory` with `fs_mkdir` **before** submission.
   Schedulers enter that directory before the script body and `pre_launch`
   runs, so a `mkdir` in `pre_launch` is too late.
