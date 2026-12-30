@@ -117,17 +117,47 @@ mpirun -n 1 --bind-to none -x LD_LIBRARY_PATH -x OMP_NUM_THREADS \
 
 ## NCCL / GPU collectives — quick fixes
 
-Launch every NCCL or GPU-MPI job with ranks NUMA-bound — NCCL pairs each
-GPU with its own NIC from rank affinity data:
+Bind every GPU job's ranks to cores on their own GPU's socket. GPUs 0-1 sit on
+socket 0 (cores 0-71), GPUs 2-3 on socket 1 (72-143), so map two ranks per
+socket in local-rank order. Then pick by what the job leans on:
 
 ```sh
-mpirun -n <np> --bind-to numa --map-by numa --mca fcoll individual ./app
+# Host-staged MPI is key (or NCCL with one host thread per rank): pin to socket cores
+mpirun -n <np> --map-by ppr:2:numa:PE=36 --bind-to core ./app
+
+# NCCL across nodes is key and the app pins OpenMP threads: same, plus
+mpirun -n <np> --map-by ppr:2:numa:PE=<threads> --bind-to core \
+       -x NCCL_IGNORE_CPU_AFFINITY=1 ./app
+
+# NCCL only, host side does not matter: NUMA binding also works
+mpirun -n <np> --map-by ppr:2:numa --bind-to numa ./app
 ```
 
-- **NCCL collective is seconds instead of ~sub-ms, result is correct:**
-  ranks are unbound or `--bind-to core`. NCCL mispairs GPU↔NIC; the
-  collective silently runs ~60x slow on one shared rail. Fix: `--bind-to
-  numa --map-by numa`.
+Measured 2026-12-22, 8-16 GPUs over 2-4 nodes, `nvhpc-hpcx-cuda13/26.5`
+(SALMON, MHDTurbulence, GENESIS, PETSc, and a 9.5 MB `MPI_Allreduce`
+reproducer: same median under core and NUMA binding, p90 5.4-5.9 ms vs
+3.0-3.1 ms in half the NUMA runs):
+
+| launch | NCCL across nodes | host-staged MPI |
+|---|---|---|
+| bare `mpirun` | 19-100x slow | mixed (MPI_Allreduce: device buffers faster, managed slower; SALMON 15% slower) |
+| `ppr:2:numa:PE=32 --bind-to core` | fast | best or tied in every code |
+| `ppr:2:numa --bind-to numa` | fast | same median, heavier tail (SALMON MPI sum 2-3x, GENESIS outliers; PETSc unaffected) |
+| `--map-by numa` | fast | 2-4% slower (ranks 1-2 on the wrong socket) |
+
+- **NCCL collective ~100x slow across nodes (15 ms instead of 0.13 ms for
+  9.5 MB), result correct; within a node fine:** the thread that calls
+  `ncclCommInitRank` is bound to one core, and NCCL's network proxy thread
+  inherits that affinity. Two ways in: a bare `mpirun` on `26.5`/`26.9`
+  (Open MPI 5 binds each rank to one core; `26.3`'s Open MPI 4 leaves them
+  unbound), or pinned OpenMP threads (`OMP_PROC_BIND`/`OMP_PLACES`) on any
+  module, even with `PE=36`. Check `--report-bindings`; fix with a launch
+  above, or `-x NCCL_IGNORE_CPU_AFFINITY=1`.
+- **Device-buffer `MPI_Send`/`MPI_Sendrecv` across nodes aborts
+  (`MPI_ERR_OTHER`, UCX `mca_pml_ucx_send_nbr failed: -16, Request
+  canceled`) or hangs:** the GPU was selected after `MPI_Init`. Call
+  `cudaSetDevice` (or set `CUDA_VISIBLE_DEVICES` in a wrapper) before it.
+  All three modules.
 - **`"Duplicate GPU detected"` / `ncclInvalidUsage` from
   `ncclCommInitRank`:** more than one rank per GPU in one communicator
   (MPS or not). On NCCL ≥ 2.30, enable multi-rank-per-GPU — verified
@@ -146,7 +176,7 @@ mpirun -n <np> --bind-to numa --map-by numa --mca fcoll individual ./app
   over one rank per GPU, broadcast back.
 - **Inter-node CUDA sends die with "cannot find remote protocol … from
   cuda/GPU" / `ucp_ep_create failed`:** a per-rank `UCX_NET_DEVICES=mlx5_<i>:1`
-  is set (a GB200 tuning-guide recipe). Unset it; NUMA binding covers NCCL's
+  is set (a GB200 tuning-guide recipe). Unset it; rank binding covers NCCL's
   NIC selection.
 
 MPI-IO, MPS-launch, GPU-slot and `processes_per_node` gotchas: see the MPI
