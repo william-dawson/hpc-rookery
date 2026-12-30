@@ -417,5 +417,8 @@ BACKEND = RoquoBackend(
     facility=SLUG,
     has_accounting=True,
     gpu_request_style="gres",
+    # roquo and roquo_share (prefix match) hand out GPUs without a GPU
+    # request; `work` is the CPU-only partition and does not match.
+    gpu_first_prefixes={"roquo"},
 )
 register_backend(SLUG, BACKEND)

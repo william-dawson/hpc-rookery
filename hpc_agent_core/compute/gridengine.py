@@ -162,12 +162,9 @@ class GridEngineBackend(SchedulerBackend):
     def render_script(self, spec: JobSpec) -> str:
         """Render spec as a complete GE batch script: #$ directives, GPU CVD
         export block (only when GPUs > 0), then the scheduler-neutral body."""
-        res = spec.resources
-        gpu_requested = bool(res.gpus or res.gpu_cores_per_process)
-
         header = self._header(spec)
         prologue = self._gpu_prologue(spec)
-        body = render_body(spec, gpu_requested=gpu_requested, gpu_vendor_flag="--nv")
+        body = render_body(spec, gpu_requested=self.gpus_visible(spec), gpu_vendor_flag="--nv")
 
         if prologue:
             return header + prologue + body
