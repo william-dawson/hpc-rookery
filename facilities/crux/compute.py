@@ -365,21 +365,22 @@ class CruxPBSBackend(SchedulerBackend):
             lines.append(f"#PBS -e {shlex.quote(self._output_path(spec.stderr_path))}")
         return lines
 
-    @staticmethod
-    def _output_path(path: str) -> str:
+    def _output_path(self, path: str) -> str:
         """Anchor an -o/-e destination at $HOME.
 
         qsub runs from the job script's directory (see submit()), and PBS
         resolves a relative -o/-e path against that directory. Every other
-        tool here anchors relative paths at $HOME, so a leading '../' is
-        added to keep both readings in agreement: '../x' from ~/agent/jobs
-        is ~/x, exactly the $HOME-relative meaning the caller intended.
-        Absolute paths pass through untouched.
+        tool here anchors relative paths at $HOME, so the path first climbs
+        one level per component of the jobs directory: with the default
+        agent/jobs, '../../x' from ~/agent/jobs is ~/x, exactly the
+        $HOME-relative meaning the caller intended. Absolute paths pass
+        through untouched.
         """
         normalized = norm_path(path)
         if normalized.startswith("/"):
             return normalized
-        return "../" + normalized
+        depth = len([part for part in self._jobs_dir.split("/") if part])
+        return "../" * depth + normalized
 
     @staticmethod
     def _cd_line(directory: str | None) -> str:
