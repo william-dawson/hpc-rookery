@@ -54,7 +54,10 @@ job with no `spec.directory` runs there and its stdout/stderr land beside
 its script as `<name>.o<seq>` / `<name>.e<seq>` (the site forces streamed
 output). For real work, stage inputs/outputs under
 `/eagle/projects/<project>/<user>/agent/work/<name>/`, with `<project>` the allocation you charge
-(`get_projects`) — heavy I/O doesn't belong in the 50 GB home area. Containers
+(`get_projects`) — heavy I/O doesn't belong in the 50 GB home area. Projects
+already keep one folder per user there; a job with `spec.directory` in it
+was verified live (2026-12-30), and the default
+`filesystems=home:eagle` already covers it. Containers
 aren't supported on Crux yet (Apptainer is planned, not present); build
 natively with the `PrgEnv-*` modules and `cc`/`CC`/`ftn` wrappers, or a
 `python3 -m venv`. Outbound internet needs the site proxy
