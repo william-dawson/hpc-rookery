@@ -1,10 +1,12 @@
 # RIKYU Orientation Guide
 
 RIKYU is a RIKEN Center for Computational Science (R-CCS) supercomputer
-built for AI-accelerated scientific discovery. It is currently in Early
-Access Phase 2 (running through the end of September 2026) — expect the
-software stack and policies to still be settling, and re-verify anything
-here that seems to have changed before trusting it blindly.
+built for AI-accelerated scientific discovery. It has been in production
+operation since October 2026, after an Early Access period that ran to the
+end of September. The software stack still changes (new modules, kernel
+updates), so re-verify anything here that seems to have changed before
+trusting it blindly. The official user guide is
+https://docs.r-ccs.riken.jp/rikyu/en/.
 
 ## System shape
 
@@ -23,19 +25,28 @@ request leaf-local placement explicitly.
 
 ## Getting in
 
-Two ways to reach the machine: the Open OnDemand web portal, or SSH
-directly to `login.rikyu.r-ccs.riken.jp`. SSH access requires registering a
-public key first, which is done through Open OnDemand (launch its "SSH
-Public Key" app) — there is no separate email-an-admin process. Generate an
-Ed25519, NIST P-521 ECDSA, or 2048-bit-or-larger RSA key pair before you
-start; RIKYU doesn't hand you one.
+Two ways to reach the machine: the Open OnDemand web portal
+(`https://ondemand.rikyu.r-ccs.riken.jp`), or SSH directly to
+`login.rikyu.r-ccs.riken.jp`. SSH access requires registering a public key
+first, on the "SSH Keys" page of the RIKYU Portal
+(`https://portal.rikyu.r-ccs.riken.jp/en/`) — there is no separate
+email-an-admin process. Generate an Ed25519, NIST P-521 ECDSA, or
+2048-bit-or-larger RSA key pair before you start (with a passphrase of 15 or
+more characters); RIKYU doesn't hand you one.
+
+Open OnDemand also offers browser-based interactive sessions — JupyterLab,
+VS Code, a desktop, a terminal, and the Nsight Compute/Systems profilers —
+plus file transfer (10 GB per upload or download) and Open Composer, a form
+that writes and submits a batch script. Closing the browser does not end an
+interactive session; delete it explicitly, or it keeps holding its
+allocation.
 
 Accounts go through the RIKYU Account Application System (RAAS), and are
-currently limited to ARiSE users, accepted SPReAD1000 projects, and RIKEN
-members. If you're carrying over an account from Early Access Phase 1, you
-still need to file a fresh application — old accounts don't roll forward,
-and Phase 1 data does not migrate itself, so move anything you need before
-your Phase 1 access lapses.
+limited to ARiSE users, members of accepted SPReAD1000 projects, and RIKEN
+members; every user must belong to a project, which its representative
+registers. Users carried over from Early Access Phase 2 did not need to
+reapply for production. Early Access Phase 1 accounts (those beginning with
+`ea`) were deleted on 2026-09-14.
 
 ## Slurm
 
@@ -66,6 +77,9 @@ setting it explicitly is always correct, so do that rather than working out
 which case you are in. Your project names are the `rkp*` entries in
 `id -Gn`, and `get_projects` lists them.
 
+**Every job requests GPUs, even one that uses none.** A CPU-only job asks
+for whole nodes as `--gpus=4N` for N nodes.
+
 Standard `sbatch`/`squeue`/`salloc`/`srun`/`scancel`/`sinfo` all work as
 expected. Slurm accounting (`sacct`) is available on RIKYU, so job history
 beyond what's currently queued or running is queryable, not just the live
@@ -88,12 +102,16 @@ still fine outside MPI (interactive `salloc`/`srun --pty`, or
 A job asks for 1, 2, or 3 GPUs, or any multiple of 4 — 5, 6, 7, 9 and so on
 are not accepted, because a job larger than one node takes whole 4-GPU
 nodes. There is no fixed upper count: the largest job is whatever the `gpu`
-partition currently allows, and Slurm enforces it. Everything else about a
+partition currently allows, and Slurm enforces it. (RIKYU has said a
+per-job maximum may be introduced later if the machine gets congested, and
+jobs above 24 nodes could not be submitted before a scheduler fix on
+2026-10-04.) Everything else about a
 job's resource ceiling follows from the count at a fixed rate of 4 GPUs per
 node:
 
-- 1–4 GPUs fit on a single node (36 CPU cores and 400 GB combined
-  memory per GPU requested, up to a max of 144 cores / 1,600 GB at 4 GPUs).
+- 1–3 GPUs share a node: 32 CPU cores and 400 GB combined memory per GPU
+  (32, 64 or 96 cores; 400, 800 or 1,200 GB).
+- 4 GPUs is a whole node: all 144 CPU cores and 1,600 GB.
 - N GPUs for N a multiple of 4 span N/4 nodes (8 GPUs on 2, 32 on 8), each
   node capped at 144 CPU cores and roughly 1,600 GB combined memory.
 
@@ -108,10 +126,10 @@ no separate short-queue/long-queue split with different limits.
 
 Three tiers, each with a different purpose:
 
-- **Home** (`/home/USERNAME`, 5 GB, Lustre, SSD-backed): your own small
-  files, dotfiles, and configuration only. 5 GB is genuinely small — do not
-  stage datasets, checkpoints, or build artifacts here; use the group area
-  for anything beyond a trivial size, and check quota live
+- **Home** (`/home/USERNAME`, 50 GB, Lustre, SSD-backed): your own files,
+  dotfiles, configuration, source and modest builds. The quota cannot be
+  enlarged, so do not stage datasets, checkpoints, or large build
+  artifacts here; use the group area, and check quota live
   (`lfs quota -h -p ...`) before assuming there's room for something new.
 - **Group** (`/data1/GROUPNAME`, 1 TB per group, Lustre, HDD-backed):
   shared work files for everyone in your Unix group. Find your group name
@@ -125,8 +143,15 @@ Three tiers, each with a different purpose:
   anything you need afterward. Copy results to home or group storage before
   the job exits.
 
-Capacity increases for home or group storage go through a support ticket,
-not a self-service command.
+The group quota is self-service: the project's PI or SubPI changes it on
+the RIKYU Portal's Usage page ("CHANGE QUOTA"), in 1 TB steps up to 100 TB.
+Increases apply within 5-10 minutes; decreases take effect on the first of
+the next month. More than 100 TB, or a change to the inode limit, goes
+through a support ticket. Storage is free of charge for the time being.
+
+**Nothing is backed up.** R-CCS keeps no copy of home, group, or scratch
+data, so keep your own copy of anything that matters. Files are deleted one
+month after a user's allotted period ends.
 
 ## Software: modules and Spack
 
@@ -136,7 +161,18 @@ own MPI), `nvhpc-hpcx` / `nvhpc-hpcx-cuda13` (HPC-X MPI over InfiniBand,
 the latter pinned to CUDA 13), and `nvhpc-byo-compiler` (use the system GCC
 or your own compiler instead of NVIDIA's). Run `module purge` before
 loading what you need, to avoid stale environment leftovers from a previous
-module load in the same shell.
+module load in the same shell. Versions sit side by side (26.3 is the
+default; 26.5 and later are also installed), so name one explicitly when it
+matters.
+
+A separate `cuda` module provides the CUDA Toolkit (`nvcc`, `CUDA_HOME`):
+`cuda/12.9.2`, `cuda/13.2.2` (the default) and `cuda/13.3.1`. A short name
+such as `cuda/13.3` follows the latest patch release, so pin the full
+version for reproducible builds. Load `cuda` after `nvhpc` when you want its
+toolkit to win; `nvc++`/`nvfortran` additionally need
+`NVHPC_CUDA_HOME=$CUDA_HOME` to use it. The B200 is compute capability
+10.0: compile with `-gpu=cc100` (NVHPC compilers) or `-arch=sm_100`
+(`nvcc`).
 
 Applications and libraries (cp2k, GROMACS, Quantum ESPRESSO, LAMMPS,
 PETSc, and dozens more scientific/Python packages) are managed with Spack,
@@ -160,6 +196,11 @@ system evolves; treat the package names above as a starting point and
 confirm against `spack find -x` before assuming something is or isn't
 available.
 
+Machine-learning frameworks (PyTorch, JAX, TensorFlow and friends) come
+from a separate aarch64 stack rather than Spack: source
+`/shared/software/ml-linux-aarch64/env.sh`, in a fresh shell that has not
+loaded other modules or Spack packages.
+
 Users who need software outside the public instance (a different version,
 custom build flags, or a package the system doesn't provide) build their
 own "private instance" of Spack under their home directory, optionally
@@ -171,14 +212,22 @@ or submit a build as its own batch job.
 ## Containers (Apptainer/Singularity)
 
 Apptainer (the `singularity` command also works) runs software the
-modules and Spack don't provide. Two properties of the RIKYU environment
-bite every first-time container user; plan for both up front.
+modules and Spack don't provide. Images must be built for aarch64 (arm64) —
+x86_64 images do not run — and pulls from docker.io, nvcr.io and quay.io go
+through an internal mirror. Use `--nv` for GPU access. The host driver
+supports CUDA 13.0, so the CUDA toolkit inside a container must be 13.0 or
+earlier. Home, `/tmp`, `/var/tmp` and the current directory are bound
+automatically; the group area `/data1/<GROUP>` is not, so bind it
+explicitly. Build large images as a batch job using `/tmp` as scratch.
+
+Two more properties of the RIKYU environment bite first-time container
+users; plan for both up front.
 
 **First: pulls stage blobs in your home directory.** `singularity pull`
 downloads OCI layers into `~/.apptainer/cache/blob/` before assembling the
-SIF. Home has a 5 GB quota, so any image larger than a couple of GB fails
-late in the pull with `disk quota exceeded` — after the wasted transfer has
-also filled your home quota. Point the cache and temp dirs at the group
+SIF. Home has a 50 GB quota that cannot be raised, so a large image, or a
+few medium ones, fails late in the pull with `disk quota exceeded` — after
+the wasted transfer has also filled your home quota. Point the cache and temp dirs at the group
 area instead, and clean the partial blobs out of home:
 
 ```bash
@@ -241,7 +290,7 @@ Bind only what the container genuinely writes; keep inputs read-only
   request is missing `--gpus=N`; loading GPU-enabled software through Spack
   does not itself allocate hardware.
 - **A container pull fails with `disk quota exceeded`** — Apptainer staged
-  the image layers in `~/.apptainer/cache/blob/` against the 5 GB home
+  the image layers in `~/.apptainer/cache/blob/` against the 50 GB home
   quota. Redirect `APPTAINER_CACHEDIR` (and `APPTAINER_TMPDIR`) to the
   group area and delete `~/.apptainer/cache/blob` to reclaim the quota
   (see "Containers" above).
@@ -253,8 +302,27 @@ Bind only what the container genuinely writes; keep inputs read-only
 
 ## Billing
 
-Usage is metered per GPU-hour (300 yen/GPU-hour as of Early Access Phase 2,
-billed in arrears as a lump sum after the phase ends — this rate is a
-policy detail, not a technical one, so confirm it hasn't changed before
-relying on it for planning). Current usage is visible through the billing
-system linked from Open OnDemand, not from a command-line tool.
+Usage is metered per GPU-hour: 300 yen per GPU-hour, excluding consumption
+tax (4 GPUs for 5 hours is 6,000 yen). Billing is in arrears; usage from
+October to December 2026 is invoiced in January 2027, with later periods
+announced separately. This rate is a policy detail, not a technical one, so
+confirm it hasn't changed before relying on it for planning. Current usage
+is shown in the RIKYU Portal, not from a command-line tool. Storage and
+the generative AI service below are free of charge for the time being.
+
+## Other services
+
+- **Generative AI API:** an OpenAI-compatible endpoint at
+  `https://api.rikyu.r-ccs.riken.jp/v1`, with API keys issued in the RIKYU
+  Portal (one per user per project, shown only once). The model list
+  changes often; check the official guide for the current one.
+- **S3 object storage (Lens3):** an S3-compatible service at
+  `https://lens3.rikyu.r-ccs.riken.jp` that exposes a directory under your
+  home as buckets, with access keys valid for at most 180 days.
+
+## Getting help
+
+The R-CCS ticket service (https://support.r-ccs.riken.jp/) is the main
+channel, with `rikyu-support [at] r-ccs.zendesk.com` as an email fallback.
+Support hours are 9:00-17:00 on weekdays, excluding RIKEN holidays.
+Planned maintenance is announced about two weeks ahead.

@@ -26,9 +26,9 @@ docs search should use vector rather than keyword matching):
 
 RIKYU accepts key-based SSH only. Generate a key if you don't have
 one (Ed25519 recommended; ECDSA P-521 or RSA >=2048 also accepted)
-and register the public key through RIKYU's Open OnDemand web portal
-on its 'SSH Public Key' page before the first login. Then add a
-'rikyu' alias to ~/.ssh/config pointing at
+and register the public key on the 'SSH Keys' page of the RIKYU
+Portal (https://portal.rikyu.r-ccs.riken.jp/en/) before the first
+login. Then add a 'rikyu' alias to ~/.ssh/config pointing at
 login.rikyu.r-ccs.riken.jp, or set ssh.host to
 user@login.rikyu.r-ccs.riken.jp.
 If you belong to more than one RIKYU project, also add
@@ -48,9 +48,8 @@ about what's missing or being changed.
    - An alias in `~/.ssh/config` (recommended) → `"host": "<alias>"`.
    - If the key isn't registered yet, they'll need to generate one (Ed25519
      recommended; ECDSA P-521 or RSA ≥2048-bit also accepted) and register
-     the public key through RIKYU's Open OnDemand web portal ("SSH Public
-     Key" page) before the first login — point them to that portal by
-     name, not a URL, since it isn't one we should be linking to here.
+     the public key on the "SSH Keys" page of the RIKYU Portal
+     (https://portal.rikyu.r-ccs.riken.jp/en/) before the first login.
 
    - **Running the agent session directly on this facility's own
      front-end/login node** (not a personal laptop)? Use

@@ -15,9 +15,11 @@ Every tool call in this skill uses `facility="rikyu"`.
    the job and Slurm places it. Use `get_facility(facility="rikyu")` for
    the exact rule: **1, 2, or 3 GPUs, or any multiple of 4** (1-4 fit on
    one node; N GPUs above that span N/4 whole nodes at 4 GPUs/node). There
-   is no fixed maximum — Slurm enforces the partition's current limit. Each GPU brings 36 CPU cores and ~400GB combined memory —
-   ask for more GPUs to get more of both, don't try to raise `--mem`
-   independently. `submit_job` rejects any other count with a clear error
+   is no fixed maximum — Slurm enforces the partition's current limit.
+   Each GPU brings 32 CPU cores (a whole 4-GPU node gets all 144) and
+   ~400GB combined memory — ask for more GPUs to get more of both, don't
+   try to raise `--mem` independently. A CPU-only job still requests GPUs:
+   `gpus = 4 x nodes`. `submit_job` rejects any other count with a clear error
    before it ever reaches Slurm.
 2. **Stage any needed files** with `fs_upload(facility="rikyu", ...)` /
    `fs_mkdir(facility="rikyu", ...)` (paths are relative to the home

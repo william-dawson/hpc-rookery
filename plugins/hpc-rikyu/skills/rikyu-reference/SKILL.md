@@ -35,10 +35,9 @@ user to.**
 
 ## Facility-specific reference
 
-RIKYU is an **early-access system** and its documentation evolves. Its
-official site is not a reliable live reference at the moment, so nothing in
-this agent should send a user there — answer from the bundled guide and
-live tools, or say the answer isn't available.
+RIKYU has been in **production since October 2026**. Answer from the
+bundled guide and live tools first; for anything they don't cover, the
+official user guide is https://docs.r-ccs.riken.jp/rikyu/en/.
 
 ### Orientation facts (fallback only — prefer the tools)
 
@@ -46,17 +45,22 @@ live tools, or say the answer isn't available.
   per node, ~400 nodes.
 - A single `gpu` partition. A job takes **1, 2, or 3 GPUs, or any multiple
   of 4** (`--gpus=N`; no fixed maximum, Slurm enforces the partition
-  limit); the CPU/memory share follows at 36 cores and ~400 GB per GPU.
+  limit). CPU/memory follow the count: 32 cores and ~400 GB per GPU on a
+  partial node, all 144 cores and ~1,600 GB on a whole node. Even a CPU-only
+  job must request GPUs (`--gpus=4N` for N nodes).
 - Max wall time **96 h** regardless of GPU count.
-- Storage: `/home/<user>`, group area `/data1/<group>`, and node-local
-  `/tmp` (1.5 TB per requested GPU, wiped when the job ends).
+- Storage: `/home/<user>` (50 GB), group area `/data1/<group>` (1 TB,
+  PI-adjustable up to 100 TB in the portal), and node-local `/tmp` (1.5 TB
+  per requested GPU, wiped when the job ends). **Nothing is backed up.**
 - x86_64 binaries, containers, and Python wheels will not run — the whole
   machine is aarch64.
 
 ### Getting help
 
 If neither the guide nor the tools answer it, point the user at RIKYU
-support: `rccs-ai4s-support [at] ml.riken.jp`.
+support: the R-CCS ticket service (https://support.r-ccs.riken.jp/), or
+`rikyu-support [at] r-ccs.zendesk.com`. Support hours are 9:00-17:00 on
+weekdays, excluding RIKEN holidays.
 
 ## Keeping the guide fresh
 

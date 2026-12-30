@@ -41,14 +41,15 @@ FACILITY = config.register_facility(
     data_dir=Path(__file__).parent / "data",
     embed_base_url="http://llm.ai.r-ccs.riken.jp:11434/v1",  # shared RIKEN R-CCS endpoint
     embed_model="bge-m3:567m",
-    docs_cite_url="",  # RIKYU is in Early Access; leave blank per PORTING.md
+    # In production since October 2026; the official guide is maintained.
+    docs_cite_url="https://docs.r-ccs.riken.jp/rikyu/en/",
     config_example={"ssh": {"host": "rikyu"}},
     setup_help=(
         "RIKYU accepts key-based SSH only. Generate a key if you don't have\n"
         "one (Ed25519 recommended; ECDSA P-521 or RSA >=2048 also accepted)\n"
-        "and register the public key through RIKYU's Open OnDemand web portal\n"
-        "on its 'SSH Public Key' page before the first login. Then add a\n"
-        "'rikyu' alias to ~/.ssh/config pointing at\n"
+        "and register the public key on the 'SSH Keys' page of the RIKYU\n"
+        "Portal (https://portal.rikyu.r-ccs.riken.jp/en/) before the first\n"
+        "login. Then add a 'rikyu' alias to ~/.ssh/config pointing at\n"
         "login.rikyu.r-ccs.riken.jp, or set ssh.host to\n"
         "user@login.rikyu.r-ccs.riken.jp.\n"
         "If you belong to more than one RIKYU project, also add\n"
@@ -120,10 +121,14 @@ class RikyuBackend(SlurmBackend):
                 f"{gpus}; use {gpus - gpus % per_node} or "
                 f"{gpus + per_node - gpus % per_node}."
             )
+        # A partial node gets cores per GPU; a whole node gets all its cores,
+        # which is more than 4x the per-GPU share (144, not 128).
         gpus_on_node = min(gpus, per_node)
         limits = {
             "nodes": max(1, gpus // per_node),
-            "max_cpu_cores_per_node": gpus_on_node * facts["cpu_cores_per_gpu"],
+            "max_cpu_cores_per_node": (
+                facts["cpu_cores_per_full_node"] if gpus_on_node == per_node
+                else gpus_on_node * facts["cpu_cores_per_gpu"]),
             "max_mem_per_node_gb": gpus_on_node * facts["mem_per_gpu_gb"],
         }
         resources = spec.resources
