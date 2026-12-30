@@ -141,6 +141,18 @@
       "category": "Productivity"
     },
     {
+      "name": "hpc-summer",
+      "source": {
+        "source": "local",
+        "path": "./plugins/hpc-summer"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
       "name": "hpc-tsubame",
       "source": {
         "source": "local",

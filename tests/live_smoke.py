@@ -53,6 +53,10 @@ JOB_DEFAULTS = {
     # it charges a restrictive default, so it must come from the user's
     # config rather than a default here.
     "roquo": {"queue_name": "roquo", "gpus": 1, "duration": 300},
+    # Summer: TORQUE; the standard queue needed four slots in the verified
+    # job, so one rank runs inside a four-slot reservation. No account.
+    "summer": {"queue_name": "standard", "duration": 300,
+               "custom_attributes": {"ppn": "4"}},
 }
 
 #: --free: the facility's no-billing tier, for contributors who have an

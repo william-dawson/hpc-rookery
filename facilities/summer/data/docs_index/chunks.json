@@ -1,0 +1,50 @@
+[
+  {
+    "breadcrumb": "Summer at CEA",
+    "url": "",
+    "text": "Summer is a CPU cluster on the CEA intranet, scheduled by TORQUE. This guide\nrecords what has been observed on the machine through the BigDFT\nRemoteComputer catalog. Entries marked unconfirmed still need a live check.",
+    "id": 0
+  },
+  {
+    "breadcrumb": "Summer at CEA > Validation status",
+    "url": "",
+    "text": "The Rookery port of Summer has not yet run against the live machine. Outside\nRookery, a TORQUE job reserved four slots in the `standard` queue, ran a\nBigDFT H2 calculation on two MPI ranks and produced the expected energy.\nMulti-node runs and the placement of ranks and OpenMP threads across nodes\nhave not been checked. Treat a first multi-node job as a test.",
+    "id": 1
+  },
+  {
+    "breadcrumb": "Summer at CEA > Connecting",
+    "url": "",
+    "text": "The login host is `summer.intra.cea.fr`. It resolves and answers only inside\nthe CEA network, so connect the CEA VPN before any call. Define a `summer`\nalias in your SSH configuration with your CEA login and that host name, then\nset `ssh.host` to `summer`. With password authentication, point\n`computer.passfile` at a private local password file and install `sshpass`.\nWhen a call fails to connect, check the VPN first.",
+    "id": 2
+  },
+  {
+    "breadcrumb": "Summer at CEA > Requesting resources",
+    "url": "",
+    "text": "TORQUE takes the shape of a job from `-l` directives. Rookery renders them\nfrom the job spec:\n\n| Spec field | TORQUE directive |\n| --- | --- |\n| `queue_name` | `#PBS -q <queue>`, default `standard` |\n| `node_count` and slots per node | `#PBS -l nodes=<N>:ppn=<slots>` |\n| `duration` | `#PBS -l walltime=HH:MM:SS` |\n| `memory` (per node) or `custom_attributes.pmem` | `#PBS -l pmem=<size>` per process |\n| `account`, if set | `#PBS -A <account>` |\n\n`ppn` is a slot count on each node. It must cover every rank on the node and\nevery OpenMP thread of those ranks. Rookery sets it to processes per node\ntimes `cpu_cores_per_process`. To reserve more slots than you launch ranks,\nset `custom_attributes.ppn`. The verified smoke job reserved four slots and\nstarted two ranks.\n\nThe `standard` queue required at least four slots per job. Rookery rejects a\nsmaller request on that queue. Read the other limits for each queue\n(walltime, node counts, minimum and default resources) from `get_resources`,\nwhich reports `qstat -Qf`. Queue names other than `standard` are not\ndocumented here.\n\nSummer has no known GPU nodes, and no exclusive-node or reservation syntax\nhas been checked, so those spec fields are refused.\n\nCores per node and memory per node are unconfirmed. An older catalog\nnotebook assumed 16 cores per node. Check the `np` value of the nodes with\n`pbsnodes -a` before planning a full-node job.",
+    "id": 3
+  },
+  {
+    "breadcrumb": "Summer at CEA > Launching MPI and OpenMP",
+    "url": "",
+    "text": "The verified software stack is GCC 9.3.0 with Intel MPI 2020 and MKL 2020,\nloaded after `module purge` with `module load gcc/9.3.0 impi/20 mkl/20\npython/3.12`. Intel MPI's `mpif90` wraps GNU Fortran. Launch with\n`mpirun -np <ranks>`; choose the rank count independently of the `ppn`\nreservation. Export `OMP_NUM_THREADS` in the job environment for threaded\ncodes.\n\n`$PBS_NODEFILE` lists each allocated host once per reserved slot. When `ppn`\nincludes OpenMP threads, a plain `mpirun -np` fills the first host's entries\nbefore moving to the next. For a multi-node hybrid job, pass Intel MPI an\nexplicit ranks-per-node value (`-ppn`), or build a machine file that repeats\neach host once per rank. Neither form has been verified on Summer yet.\n\nThe login node is Scientific Linux 7.9 with system CMake 2.8.12.2. Put newer\nCMake and Automake tools first on `PATH` for current builds. The site\n`python/3.12` module provides NumPy, SciPy and Matplotlib.",
+    "id": 4
+  },
+  {
+    "breadcrumb": "Summer at CEA > Working directory and output",
+    "url": "",
+    "text": "Rookery writes each script under `~/agent/jobs` and runs `qsub` there. A job\nwith no `directory` starts in `$PBS_O_WORKDIR`, which is that directory. With\nthe default `-j oe`, TORQUE merges stderr into stdout and copies\n`<name>.o<sequence>` to the submission directory when the job ends, not\nwhile it runs. Set `directory` to an absolute path for real work.",
+    "id": 5
+  },
+  {
+    "breadcrumb": "Summer at CEA > Monitoring",
+    "url": "",
+    "text": "`get_job_status` reads `qstat -f`. TORQUE lists a finished job in state `C`\nonly for the server's `keep_completed` window. After that, Rookery looks for\nthe job's default output file in `~/agent/jobs` and reports the job as\ncompleted without an exit status. A negative exit status is a TORQUE failure\nwhile starting or running the job; a value above 256 is a signal\n(value - 256). `get_recent_statuses` covers only jobs TORQUE still lists.",
+    "id": 6
+  },
+  {
+    "breadcrumb": "Summer at CEA > Storage",
+    "url": "",
+    "text": "Home and scratch paths, quotas and purge rules are unconfirmed. Check them\nin the CEA site documentation before staging large data.",
+    "id": 7
+  }
+]
